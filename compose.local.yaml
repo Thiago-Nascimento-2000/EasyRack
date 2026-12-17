@@ -1,0 +1,7 @@
+# Acesso HTTP somente no computador local.
+services:
+  app:
+    ports:
+      - "127.0.0.1:${EASYRACK_PORT:-4173}:4173"
+    environment:
+      SECURE_COOKIE: "false"

@@ -1,0 +1,15 @@
+node_modules
+.cache
+data
+.env
+public/app.*
+*.log
+.env.*
+!.env.example
+.DS_Store
+*.sqlite*
+*.dump
+*.sql
+*.pem
+*.key
+*.zip

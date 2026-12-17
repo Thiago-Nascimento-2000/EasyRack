@@ -1,0 +1,601 @@
+import {
+  type State,
+  type Rack,
+  type Device,
+  type XY,
+  type Link,
+  virtualLink,
+  resolve,
+  endpoint,
+  trace,
+  guides,
+  U,
+  W,
+} from './model.ts'
+import { Definitions, Face, Jack, Screw } from './hardware'
+export type Selection = { kind: 'device' | 'port' | 'link' | 'rack'; id: string }
+export const top = (r: Rack, d: Device) => 28 + (r.units - d.u - d.h + 1) * U
+const left = (d: Device, back: boolean) => 55 + (back ? W - d.x - d.w : d.x)
+const networkHeight = (d: Device) => 62 + Math.ceil(d.ports.length / 12) * 21
+export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
+  const devices = s.devices.filter((d) => d.rack === r.id && (logical || d.kind !== 'vm'))
+  const nodes = devices.filter((d) => d.ports.length)
+  const positions = new Map<string, XY>()
+  let bottom = 0,
+    right = 0
+  const order = [
+    'modem',
+    'tower',
+    'ont',
+    'gateway',
+    'router',
+    'firewall',
+    'switch',
+    'patch',
+    'outlet',
+    'dvr',
+    'ap',
+  ]
+  nodes.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
+  const rows = [0, 0, 0]
+  nodes.forEach((d, i) => {
+    const col = i % 3
+    const pt = d.node || { x: 60 + col * 340, y: 55 + rows[col] }
+    positions.set(d.id, pt)
+    rows[col] += networkHeight(d) + 112
+    bottom = Math.max(bottom, pt.y + networkHeight(d) + 65)
+    right = Math.max(right, pt.x + 315)
+  })
+  function pos(k: string) {
+    const { d, i, p } = resolve(s, k)
+    if (d.rack !== r.id) {
+      const external = s.links.filter(
+        (l) =>
+          [l.a, l.b].some((v) => resolve(s, v).d.rack === r.id) &&
+          [l.a, l.b].some((v) => resolve(s, v).d.rack !== r.id),
+      )
+      const index = external.findIndex((l) => l.a === k || l.b === k)
+      const room = logical ? Math.max(330, bottom - 65) : r.units * U
+      return {
+        x: logical ? Math.max(630, right - 18) : 628,
+        y: 36 + index * Math.min(32, (room - 24) / external.length),
+      }
+    }
+    if (logical) {
+      const q = positions.get(d.id)!
+      return { x: q.x + 20 + (i % 12) * 20, y: q.y + 60 + Math.floor(i / 12) * 21 }
+    }
+    // Um cabo que troca de face entra pela guia lateral. A outra ponta é exibida na face oposta.
+    if (p.rear !== back) {
+      const c = s.links.find((l) => l.a === k || l.b === k)
+      const far = c && resolve(s, c.a === k ? c.b : c.a)
+      const lane = (far?.i || 0) % 8
+      const guide = devices.find((g) => g.kind === 'vertical' && g.x > W / 2)
+      const x = guide ? left(guide, back) + guide.w / 2 : back ? 65 : 585
+      return { x, y: guide ? top(r, guide) + 20 + lane * 18 : top(r, d) + d.h * 25 }
+    }
+    return { x: left(d, back) + (back ? d.w - p.x : p.x), y: top(r, d) + p.y }
+  }
+  return {
+    devices,
+    nodes,
+    positions,
+    pos,
+    width: logical ? Math.max(650, right) : 650,
+    height: logical ? Math.max(440, bottom) : r.units * U + 56,
+  }
+}
+export function curve(list: XY[]) {
+  // Spline cúbica interpolada pelos pontos de passagem.
+  let path = 'M' + list[0].x + ' ' + list[0].y
+  for (let i = 1; i < list.length; i++) {
+    const a = list[i - 1],
+      b = list[i],
+      p = list[i - 2] || a,
+      q = list[i + 1] || b
+    path +=
+      ' C' +
+      [
+        a.x + (b.x - p.x) / 6,
+        a.y + (b.y - p.y) / 6,
+        b.x - (q.x - a.x) / 6,
+        b.y - (q.y - a.y) / 6,
+        b.x,
+        b.y,
+      ].join(' ')
+  }
+  return path
+}
+export function route(
+  s: State,
+  r: Rack,
+  l: Link,
+  back: boolean,
+  logical: boolean,
+  geo: ReturnType<typeof layout>,
+) {
+  const { pos, devices } = geo,
+    a = pos(l.a),
+    b = pos(l.b),
+    dx = b.x - a.x,
+    dy = b.y - a.y
+  if (logical) {
+    const mid = (a.y + b.y) / 2
+    if (Math.abs(dy) < 100)
+      return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + 125, b.x, b.y + 125, b.x, b.y].join(' ')
+    return 'M' + a.x + ' ' + a.y + ' C' + [a.x, mid, b.x, mid, b.x, b.y].join(' ')
+  }
+  if (l.points.length) return curve([a, ...l.points, b])
+  const offset = ((resolve(s, l.a).i % 6) - 2.5) * 3
+  const manual = l.via.map((v) => devices.find((d) => d.id === v)).filter((d): d is Device => !!d)
+  if (manual.length)
+    return curve([
+      a,
+      ...manual.map((d) => ({ x: left(d, back) + d.w / 2 + offset, y: top(r, d) + d.h * 25 + offset })),
+      b,
+    ])
+  const start = a.y < b.y ? a : b,
+    end = start === a ? b : a
+  const between = devices
+    .filter((d) => d.kind === 'guide' && top(r, d) > start.y && top(r, d) + d.h * 50 < end.y)
+    .sort((a, b) => a.u - b.u)
+  if (l.group) {
+    const group = s.links.filter((c) => c.group === l.group),
+      lane = group.indexOf(l) * 3
+    const anchor = pos(group[0].a)
+    const x = (anchor.x < 320 ? 80 : 563) + lane
+    return curve([a, { x, y: a.y + 30 + offset }, { x, y: b.y - 25 + offset }, b])
+  }
+  if (resolve(s, l.a).p.rear !== resolve(s, l.b).p.rear) {
+    const front = resolve(s, l.a).p.rear === back ? a : b,
+      side = front === a ? b : a
+    const x = side.x + (back ? 1 : -1) * (14 + offset)
+    const drop = front.y < side.y ? Math.min(63, Math.max(18, (side.y - front.y) * 0.45)) : -50
+    return (
+      'M' +
+      front.x +
+      ' ' +
+      front.y +
+      ' C' +
+      [front.x, front.y + drop * 1.4, x, front.y + drop * 0.28, x, front.y + drop].join(' ') +
+      ' S' +
+      [x, side.y, side.x, side.y].join(' ')
+    )
+  }
+  if (Math.abs(dy) > 215) {
+    const x = back ? 99 + offset : 565 + offset
+    const z = back ? -1 : 1
+    return (
+      'M' +
+      start.x +
+      ' ' +
+      start.y +
+      ' C' +
+      [start.x, start.y + 61, x - z * 18, start.y + 21 + offset, x, start.y + 65 + offset].join(' ') +
+      ' S' +
+      [x + z * 8, end.y - 72, x - z * 10, end.y - 58 + offset].join(' ') +
+      ' C' +
+      [x - z * 31, end.y - 22, end.x, end.y - 54, end.x, end.y].join(' ')
+    )
+  }
+  if (between.length) {
+    const g = between[0],
+      mid = top(r, g) + g.h * 25 + offset
+    return (
+      'M' +
+      start.x +
+      ' ' +
+      start.y +
+      ' C' +
+      [
+        start.x + offset,
+        start.y + 54,
+        start.x + offset * 3,
+        mid,
+        (start.x + end.x) / 2 + offset * 3,
+        mid,
+      ].join(' ') +
+      ' S' +
+      [end.x - offset * 2, end.y - 46, end.x, end.y].join(' ')
+    )
+  }
+  const sag = Math.max(35, Math.min(Math.abs(dx) * 0.37 + 36, 90)) + offset
+  return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + sag, b.x, b.y + sag, b.x, b.y].join(' ')
+}
+export type CanvasProps = {
+  s: State
+  r: Rack
+  logical: boolean
+  back: boolean
+  sel: Selection
+  visible: boolean
+  labels: boolean
+  ghost?: Device
+  valid?: boolean
+  drag?: { start: XY; end: XY }
+  svgRef: React.RefObject<SVGSVGElement | null>
+  zoom: number
+  pan: XY
+}
+export function Drawing({
+  s,
+  r,
+  logical,
+  back,
+  sel,
+  visible,
+  labels,
+  ghost,
+  valid,
+  drag,
+  svgRef,
+  zoom,
+  pan,
+}: CanvasProps) {
+  const geo = layout(s, r, logical, back),
+    { devices, nodes, positions, width, height, pos } = geo
+  const cables = s.links.filter(
+    (l) =>
+      (logical || !virtualLink(s, l)) &&
+      [l.a, l.b].some((k) => resolve(s, k).d.rack === r.id && (logical || resolve(s, k).p.rear === back)),
+  )
+  const selected = s.links.find((l) => sel.kind === 'link' && sel.id === l.id)
+  const { found, wires } = trace(s, sel.kind === 'port' ? sel.id : selected?.a || '')
+  if (selected) for (const v of trace(s, selected.b).wires) wires.add(v)
+  const lit: Record<string, string> = {}
+  for (const c of s.links)
+    if (logical || !virtualLink(s, c))
+      lit[c.a] = lit[c.b] = c.tint || s.categories.find((a) => a.id === c.category)!.color
+  const ordered = cables.sort((a, b) => Number(wires.has(a.id)) - Number(wires.has(b.id)))
+  return (
+    <svg
+      id="diagram"
+      ref={svgRef}
+      viewBox={'0 0 ' + width + ' ' + height}
+      xmlns="http://www.w3.org/2000/svg"
+      style={{ transform: 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')' }}
+      fontFamily="Arial, sans-serif"
+    >
+      <Definitions />
+      {!logical && (
+        <g>
+          <rect
+            x="24"
+            y="4"
+            width="602"
+            height={height - 8}
+            rx="9"
+            fill="#0b0e13"
+            stroke="#07090c"
+            strokeWidth="2"
+          />
+          {[28, height - 28].map((y) => (
+            <rect key={y} x="26" y={y === 28 ? 5 : y} width="598" rx="4" height="22" fill="url(#frame)" />
+          ))}
+          {[29, 595].map((x) => (
+            <rect key={x} x={x} y="24" width="26" height={height - 48} fill="url(#rail)" />
+          ))}
+          {[41, 609].flatMap((x) =>
+            [15, height - 15].map((y) => <Screw key={x + '-' + y} x={x} y={y} r={4} />),
+          )}
+          {Array.from({ length: r.units }, (_, i) => {
+            const u = r.units - i,
+              y = 28 + i * U,
+              used = devices.some((d) => u >= d.u && u < d.u + d.h)
+            return (
+              <g key={i} data-unit={u}>
+                <text
+                  x="17"
+                  y={y + 29}
+                  textAnchor="end"
+                  fill={used ? '#788496' : '#2986fa'}
+                  fontWeight="bold"
+                  fontSize="13"
+                >
+                  {u}
+                </text>
+                <rect
+                  x="55"
+                  y={y}
+                  width="540"
+                  height="50"
+                  fill={used ? '#15171d' : '#1b2028'}
+                  stroke="#353943"
+                  strokeWidth="1"
+                />
+                {!used && (
+                  <>
+                    <rect
+                      x="62"
+                      y={y + 5}
+                      width="526"
+                      height="40"
+                      rx="2"
+                      fill="none"
+                      stroke="#505962"
+                      strokeDasharray="6 5"
+                    />
+                    <text
+                      x="325"
+                      textAnchor="middle"
+                      y={y + 30}
+                      fontSize="12"
+                      fill="#929ba8"
+                      letterSpacing="1.5"
+                    >
+                      U{u} · LIVRE
+                    </text>
+                  </>
+                )}
+                {[42, 608].map((x) => (
+                  <g key={x}>
+                    <path d={'M' + (x - 10) + ' ' + y + 'h20'} stroke="#727983" />
+                    {[8, 25, 42].map((v) =>
+                      used && v === 25 ? (
+                        <Screw key={v} x={x} y={y + v} r={5.5} />
+                      ) : (
+                        <rect
+                          key={v}
+                          x={x - 4}
+                          y={y + v - 4}
+                          width="8"
+                          height="8"
+                          rx="1"
+                          fill="#0a0c0e"
+                          stroke="#515863"
+                        />
+                      ),
+                    )}
+                  </g>
+                ))}
+              </g>
+            )
+          })}
+          {devices.map((d) => (
+            <g
+              key={d.id}
+              data-device={d.id}
+              transform={'translate(' + left(d, back) + ' ' + top(r, d) + ')'}
+              className="hardware"
+            >
+              <title>{d.name + ' · U' + d.u}</title>
+              <Face d={d} rear={back} lit={lit} focus={found} />
+              <rect
+                className="outline"
+                width={d.w}
+                height={d.h * 50}
+                rx="2"
+                stroke={sel.id === d.id ? '#4696ff' : 'transparent'}
+                strokeWidth="3"
+                pointerEvents="none"
+                fill="none"
+              />
+            </g>
+          ))}
+        </g>
+      )}
+      {logical &&
+        nodes
+          .filter((d) => d.kind === 'vm')
+          .map((d) => {
+            const h = positions.get(d.meta.host)!,
+              p = positions.get(d.id)!
+            return (
+              <path
+                key={d.id}
+                d={'M' + (h.x + 130) + ' ' + (h.y + 22) + ' L' + (p.x + 130) + ' ' + (p.y + 22)}
+                stroke="#627db3"
+                strokeDasharray="6 5"
+                strokeWidth="2.5"
+              />
+            )
+          })}
+      {logical &&
+        nodes.map((d) => {
+          const pt = positions.get(d.id)!
+          return (
+            <g
+              key={d.id}
+              data-device={d.id}
+              className="hardware"
+              transform={'translate(' + pt.x + ' ' + pt.y + ')'}
+            >
+              <rect x="1" y="4" width="260" height={networkHeight(d)} rx="10" fill="#33415518" />
+              <rect
+                className="outline"
+                width="260"
+                height={networkHeight(d)}
+                rx="10"
+                fill="#fff"
+                stroke={sel.id === d.id ? '#1761f5' : '#bcc9db'}
+                strokeWidth="2"
+              />
+              <text x="13" y="21" fontSize="16" fontWeight="bold" fill="#162438">
+                {d.name.slice(0, 23)}
+              </text>
+              <text x="13" y="39" fontSize="12" fill="#637289">
+                {(d.kind === 'vm'
+                  ? 'VM / ' + nodes.find((h) => h.id === d.meta.host)?.name.slice(0, 14)
+                  : 'U' + d.u) +
+                  '   ·   ' +
+                  (d.meta.ip || d.brand || d.ports.length + (d.ports.length === 1 ? ' porta' : ' portas'))}
+              </text>
+              {d.ports.map((p, i) => (
+                <Jack
+                  key={i}
+                  k={endpoint(d, i)}
+                  p={{ ...p, x: 20 + (i % 12) * 20, y: 60 + Math.floor(i / 12) * 21 }}
+                  on={lit[endpoint(d, i)]}
+                  selected={found.has(endpoint(d, i))}
+                />
+              ))}
+            </g>
+          )
+        })}
+      {logical && !nodes.length && (
+        <text x="325" y="220" fill="#8191a9" fontSize="16" textAnchor="middle">
+          Adicione ao rack um equipamento com portas
+        </text>
+      )}
+      {visible &&
+        ordered.map((l) => {
+          const focus = wires.has(l.id),
+            a = pos(l.a),
+            b = pos(l.b),
+            color = lit[l.a],
+            w = (logical ? 3 : l.width) + (focus ? 1 : 0)
+          const path = route(s, r, l, back, logical, geo)
+          const remote = [l.a, l.b].find((k) => resolve(s, k).d.rack !== r.id)
+          const rackName = remote ? s.racks.find((a) => a.id === resolve(s, remote).d.rack)?.name : ''
+          const center =
+            l.points.length && !logical
+              ? l.points[Math.floor(l.points.length / 2)]
+              : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+          const labelWidth = Math.max(54, Math.min(160, l.tag.length * 7 + 14))
+          return (
+            <g
+              key={l.id}
+              data-link={l.id}
+              opacity={wires.size && !focus ? 0.14 : 1}
+              className="wire"
+              strokeDasharray={virtualLink(s, l) ? '7 5' : undefined}
+              fill="none"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <title>{l.tag + ' · ' + (l.demo ? 'Ilustrativo' : 'Documentado')}</title>
+              <path
+                d={path}
+                stroke={focus ? '#56dcff' : '#050913'}
+                strokeOpacity={focus ? 0.9 : 0.45}
+                strokeWidth={w + (focus ? 5 : 2.5)}
+                transform="translate(0 1.5)"
+              />
+              <path d={path} stroke={color} strokeWidth={w} />
+              <path
+                d={path}
+                stroke="#fff"
+                strokeOpacity=".37"
+                strokeWidth={w * 0.24}
+                transform="translate(-.6 -.9)"
+              />
+              <path className="hit" d={path} stroke="transparent" strokeWidth={Math.max(9, w)} />
+              {[a, b].map((p, i) => (
+                <g key={i} data-port={i ? l.b : l.a}>
+                  <circle cx={p.x} cy={p.y} r={5.4} fill={color} stroke="#c8e2f8" strokeWidth="1.2" />
+                  <circle cx={p.x - 1} cy={p.y - 1.5} r="2" fill="#ffffff77" />
+                </g>
+              ))}
+              {remote && (
+                <g transform={'translate(' + pos(remote).x + ' ' + pos(remote).y + ')'} data-port={remote}>
+                  <rect x="-12" y="-10" width="21" height="20" rx="5" stroke={color} fill="#0f2742" />
+                  <path d="M-8 0H4m-4-4 4 4-4 4" strokeWidth="1.8" stroke="#fff" />
+                  {(focus || labels) && (
+                    <g>
+                      <rect x="-136" y="-30" rx="4" width="145" height="18" fill="#132440" />
+                      <text x="2" y="-17" textAnchor="end" fontSize="11" fill="#fff">
+                        {rackName?.slice(0, 23)}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              )}
+              {(labels || sel.id === l.id) && (
+                <g pointerEvents="none" transform={'translate(' + center.x + ' ' + (center.y - 14) + ')'}>
+                  <rect
+                    x={-labelWidth / 2}
+                    y="-10"
+                    width={labelWidth}
+                    height="20"
+                    rx="4"
+                    fill="#fff"
+                    stroke="#9aa2ae"
+                  />
+                  <text y="4" fontWeight="bold" fontSize="11" textAnchor="middle" fill="#101927">
+                    {l.tag.slice(0, 21)}
+                  </text>
+                </g>
+              )}
+              {sel.id === l.id &&
+                !logical &&
+                l.points.map((p, i) => (
+                  <circle
+                    key={i}
+                    data-bend={i}
+                    cx={p.x}
+                    cy={p.y}
+                    r="6"
+                    fill="#fff"
+                    stroke="#1677ee"
+                    strokeWidth="2"
+                  />
+                ))}
+            </g>
+          )
+        })}
+      {devices.flatMap((d) =>
+        d.ports.map((p, i) => {
+          if (!logical && p.rear !== back) return null
+          const k = endpoint(d, i),
+            pt = pos(k)
+          const tagWidth = Math.min(210, Math.max(54, p.label.length * 6.2 + 12))
+          const tag =
+            p.label !== String(i + 1).padStart(2, '0') && p.label !== String((i % 24) + 1).padStart(2, '0')
+          return (
+            <g key={k}>
+              {((labels && tag) || sel.id === k) && (
+                <g pointerEvents="none" transform={'translate(' + pt.x + ' ' + (pt.y - 19) + ')'}>
+                  <rect
+                    x={-tagWidth / 2}
+                    y="-9"
+                    width={tagWidth}
+                    height="17"
+                    rx="4"
+                    fill="#172945"
+                    stroke="#6ba8ff"
+                  />
+                  <text y="3" textAnchor="middle" fill="white" fontSize="10.5">
+                    {p.label.slice(0, 32)}
+                  </text>
+                </g>
+              )}
+              <rect
+                data-port={k}
+                x={pt.x - 8}
+                y={pt.y - 7}
+                width="16"
+                height="14"
+                rx="2"
+                fill="transparent"
+                className="target"
+              >
+                <title>{d.name + ' · ' + p.label + ' · ' + p.kind + (p.rear ? ' · Traseira' : '')}</title>
+              </rect>
+            </g>
+          )
+        }),
+      )}
+      {ghost && (
+        <rect
+          x={left(ghost, back)}
+          y={top(r, ghost)}
+          width={ghost.w}
+          height={ghost.h * U}
+          fill={valid ? '#168aff55' : '#ff282866'}
+          stroke={valid ? '#68d8ff' : '#ff7878'}
+          strokeWidth="3"
+          pointerEvents="none"
+        />
+      )}
+      {drag && (
+        <path
+          d={curve([drag.start, { x: drag.start.x, y: drag.start.y + 32 }, drag.end])}
+          fill="none"
+          stroke="#359bff"
+          strokeWidth="5"
+          pointerEvents="none"
+        />
+      )}
+    </svg>
+  )
+}

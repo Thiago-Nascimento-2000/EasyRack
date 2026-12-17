@@ -1,0 +1,541 @@
+import { useState } from 'react'
+import { Button as B, Field, Icon, type Change } from './ui'
+import { type Selection } from './drawing'
+import {
+  type State,
+  type Device,
+  type Rack,
+  type Link,
+  type Port,
+  hostKinds,
+  locationOf,
+  endpoint,
+  cableAt,
+  resolve,
+  other,
+  describe,
+  trace,
+  guides,
+  removeDevice,
+  connectionError,
+  newLink,
+} from './model.ts'
+import { Thumbnail } from './hardware'
+export type InspectorProps = {
+  s: State
+  r: Rack
+  sel: Selection
+  change: Change
+  select: (v: Selection) => void
+  open: (v: string) => void
+  write: boolean
+}
+export const rackSel: Selection = { kind: 'rack', id: '' }
+export function Inspector(props: InspectorProps) {
+  const { s, r, sel, select, change, open, write } = props
+  const dev = s.devices.filter((d) => d.rack === r.id),
+    links = s.links.filter((c) => [c.a, c.b].some((k) => resolve(s, k).d.rack === r.id))
+  const port = sel.kind === 'port' ? resolve(s, sel.id) : null
+  const d = port?.d || dev.find((v) => sel.kind === 'device' && v.id === sel.id)
+  const wire = sel.kind === 'link' ? links.find((v) => v.id === sel.id) : port ? cableAt(s, sel.id) : null
+  const place = s.places.find((p) => p.id === r.place)!
+  const slots = Array.from({ length: r.units }, (_, i) => dev.some((d) => d.u <= i + 1 && d.u + d.h > i + 1)),
+    used = slots.filter(Boolean).length
+  const pct = Math.round((used / r.units) * 100)
+  const goPort = (id: string) => select({ kind: 'port', id })
+  function deviceEdit(update: (v: Device) => void) {
+    if (d) change('Editar ' + d.name, (x) => update(x.devices.find((v) => v.id === d.id)!))
+  }
+  function meta(
+    entries: Record<string, string>,
+    target: Device | Port,
+    save: (key: string, v: string) => void,
+  ) {
+    return (
+      <div className="fields">
+        {Object.entries(entries).map(([k, name]) => (
+          <Field
+            key={k}
+            label={name}
+            value={target.meta[k]}
+            onSave={(v) => save(k, v)}
+            type={k === 'notes' ? 'textarea' : 'text'}
+          />
+        ))}
+      </div>
+    )
+  }
+  return (
+    <>
+      <header className="sideHead">
+        <h2>Propriedades</h2>
+        <B
+          icon={sel.kind === 'rack' ? 'Settings2' : 'X'}
+          label={sel.kind === 'rack' ? 'Configurar rack' : 'Voltar ao rack'}
+          onClick={() => (sel.kind === 'rack' ? open('rack') : select(rackSel))}
+        />
+      </header>
+      <div className="scroll inspector" key={sel.kind + sel.id}>
+        {!d && !wire ? (
+          <>
+            <section>
+              <div className="objectHead">
+                <span className="symbol">
+                  <Icon name="Server" size={21} />
+                </span>
+                <div className="grow">
+                  <h3>{r.name}</h3>
+                  <small>{r.units}U · 19 polegadas</small>
+                </div>
+                <B icon="Pencil" label="Editar rack" onClick={() => open('rack')} />
+              </div>
+              <dl>
+                {[
+                  ['Unidade', place.unit],
+                  ['Ambiente', place.room],
+                  ['Equipamentos', String(dev.length)],
+                  ['Conexões', String(links.length)],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <section>
+              <div className="line">
+                <h4>Ocupação do rack</h4>
+                <b className="blue">{pct}%</b>
+              </div>
+              <div className="capacity">
+                {slots.map((u, i) => (
+                  <i key={i} className={u ? 'filled' : ''} />
+                ))}
+              </div>
+              <div className="line">
+                <small>{used}U em uso</small>
+                <small>
+                  {r.units - used}U {r.units - used === 1 ? 'livre' : 'livres'}
+                </small>
+              </div>
+            </section>
+            <section>
+              <div className="line">
+                <h4>Tipos de cabo</h4>
+                <B icon="SlidersHorizontal" label="Personalizar classes" onClick={() => open('palette')} />
+              </div>
+              {s.categories.map((c) => (
+                <button key={c.id} className="legend" onClick={() => open('class:' + c.id)}>
+                  <i style={{ background: c.color }} />
+                  {c.name}
+                  <span>{links.filter((l) => l.category === c.id).length}</span>
+                </button>
+              ))}
+              <B icon="Cable" className="outlineBtn full" text="Ver conexões" onClick={() => open('links')} />
+            </section>
+            {links.some((l) => l.demo) && (
+              <div className="notice">
+                <Icon name="Info" />
+                <div>O rack de demonstração tem conexões ilustrativas.</div>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {d && (
+              <section>
+                <div className="objectHead">
+                  {d.kind === 'vm' ? (
+                    <span className="symbol">
+                      <Icon name="Boxes" />
+                    </span>
+                  ) : (
+                    <Thumbnail t={d} />
+                  )}
+                  <div className="grow">
+                    <h3>{d.name}</h3>
+                    <small>{d.kind === 'vm' ? 'Máquina virtual' : (d.brand || d.model) + ' · U' + d.u}</small>
+                  </div>
+                </div>
+                {port && (
+                  <B
+                    icon="ChevronLeft"
+                    text="Ver equipamento"
+                    onClick={() => select({ kind: 'device', id: d.id })}
+                  />
+                )}
+              </section>
+            )}
+            {d && !port && (
+              <>
+                <section>
+                  <h4>Equipamento</h4>
+                  <fieldset disabled={!write}>
+                    <Field label="Nome" value={d.name} onSave={(v) => deviceEdit((a) => (a.name = v))} />
+                    <div className="fields">
+                      <Field
+                        label="Fabricante"
+                        value={d.brand}
+                        onSave={(v) => deviceEdit((a) => (a.brand = v))}
+                      />
+                      <Field
+                        label="Modelo"
+                        value={d.model}
+                        onSave={(v) => deviceEdit((a) => (a.model = v))}
+                      />
+                      {d.kind === 'vm' ? (
+                        <Field
+                          label="Host físico"
+                          value={d.meta.host}
+                          options={dev.filter((a) => hostKinds.includes(a.kind)).map((a) => [a.id, a.name])}
+                          onSave={(v) => deviceEdit((a) => (a.meta.host = v))}
+                        />
+                      ) : (
+                        <>
+                          <Field
+                            label="Unidade (U)"
+                            type="number"
+                            min={1}
+                            max={r.units}
+                            value={d.u}
+                            onSave={(v) => deviceEdit((a) => (a.u = +v))}
+                          />
+                          <Field
+                            label="Posição X"
+                            type="number"
+                            value={d.x}
+                            onSave={(v) => deviceEdit((a) => (a.x = +v))}
+                          />
+                        </>
+                      )}
+                    </div>
+                    {meta(
+                      {
+                        serial: 'Nº de série',
+                        asset: 'Patrimônio',
+                        ip: 'Endereço IP',
+                        vlan: 'VLAN',
+                        mac: 'MAC',
+                        notes: 'Observações',
+                      },
+                      d,
+                      (k, v) => deviceEdit((a) => (a.meta[k] = v)),
+                    )}
+                    {d.kind === 'switch' && (
+                      <Field
+                        label="Porta de uplink"
+                        value={d.meta.uplink}
+                        options={['', ...d.ports.map((p, i): [string, string] => [String(i), p.label])]}
+                        onSave={(v) => deviceEdit((a) => (a.meta.uplink = v))}
+                      />
+                    )}
+                  </fieldset>
+                </section>
+                {hostKinds.includes(d.kind) && (
+                  <section>
+                    <h4>Máquinas virtuais</h4>
+                    {s.devices
+                      .filter((v) => v.meta.host === d.id)
+                      .map((v) => (
+                        <B
+                          key={v.id}
+                          icon="Boxes"
+                          text={v.name}
+                          onClick={() => select({ kind: 'device', id: v.id })}
+                        />
+                      ))}
+                    {write && <B icon="Plus" text="Cadastrar VM" onClick={() => open('vm:' + d.id)} />}
+                  </section>
+                )}
+                {!!d.ports.length && (
+                  <section>
+                    <h4>Portas</h4>
+                    <div className="ports">
+                      {d.ports.map((p, i) => {
+                        const k = endpoint(d, i),
+                          c = cableAt(s, k)
+                        return (
+                          <button
+                            key={i}
+                            title={p.kind + ' · ' + p.label}
+                            style={{
+                              borderBottomColor: s.categories.find((a) => a.id === c?.category)?.color,
+                            }}
+                            onClick={() => goPort(k)}
+                          >
+                            {p.rear ? 'T' : ''}
+                            {p.label}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )}
+                <section className="actions">
+                  <B icon="QrCode" text="Gerar etiqueta" onClick={() => open('label')} />
+                  <B icon="Wrench" text="Manutenção" onClick={() => open('maintenance')} />
+                  {write && (
+                    <B
+                      icon="Trash2"
+                      className="danger"
+                      text="Excluir equipamento"
+                      onClick={() => {
+                        if (
+                          confirm('Excluir ' + d.name + ' e todas as suas conexões?') &&
+                          change('Excluir ' + d.name, (x) => removeDevice(x, d.id))
+                        )
+                          select(rackSel)
+                      }}
+                    />
+                  )}
+                </section>
+              </>
+            )}
+            {d && port && (
+              <section>
+                <h4>
+                  Porta {port.i + 1} · {port.p.kind} · {port.p.rear ? 'Traseira' : 'Frente'}
+                </h4>
+                <fieldset disabled={!write}>
+                  <Field
+                    label={'Etiqueta da porta ' + port.p.kind}
+                    value={port.p.label}
+                    onSave={(v) =>
+                      deviceEdit(
+                        (a) => (a.ports[port.i].label = v.trim() || String(port.i + 1).padStart(2, '0')),
+                      )
+                    }
+                  />
+                </fieldset>
+                <B icon="QrCode" text="Imprimir etiqueta da porta" onClick={() => open('label')} />
+                {!wire && <Connector {...props} />}
+                <fieldset disabled={!write}>
+                  {meta(
+                    {
+                      ip: 'IP',
+                      mac: 'MAC',
+                      vlan: 'VLAN',
+                      speed: 'Velocidade',
+                      poe: 'PoE',
+                      sector: 'Setor',
+                      location: 'Localização',
+                      status: 'Status',
+                      notes: 'Observações',
+                    },
+                    port.p,
+                    (k, v) => deviceEdit((a) => (a.ports[port.i].meta[k] = v)),
+                  )}
+                </fieldset>
+              </section>
+            )}
+            {wire && <LinkFields {...props} wire={wire} />}
+            {port && (
+              <section>
+                <h4>Trajeto documentado</h4>
+                {[...trace(s, sel.id).found].map((k) => (
+                  <B
+                    key={k}
+                    icon="CircleDot"
+                    className="route"
+                    text={locationOf(s, k)}
+                    onClick={() => goPort(k)}
+                  />
+                ))}
+              </section>
+            )}
+          </>
+        )}
+      </div>
+    </>
+  )
+}
+function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
+  const [rack, setRack] = useState(r.id),
+    [device, setDevice] = useState(''),
+    [dest, set] = useState('')
+  const targets = s.devices.filter(
+    (d) => d.rack === rack && d.id !== resolve(s, sel.id).d.id && d.ports.length,
+  )
+  const options =
+    targets
+      .find((d) => d.id === device)
+      ?.ports.map((p, i) => endpoint(targets.find((d) => d.id === device)!, i))
+      .filter((k) => !connectionError(s, sel.id, k)) || []
+  return (
+    <fieldset disabled={!write}>
+      <h4>Nova conexão</h4>
+      <Field
+        label="Rack de destino"
+        value={rack}
+        options={s.racks.map((a) => [a.id, s.places.find((p) => p.id === a.place)?.unit + ' / ' + a.name])}
+        onSave={(v) => {
+          setRack(v)
+          setDevice('')
+          set('')
+        }}
+      />
+      {s.racks.length === 1 && <B icon="Plus" text="Criar outro rack" onClick={() => open('new')} />}
+      <Field
+        label="Equipamento de destino"
+        value={device}
+        options={[
+          ['', 'Escolha um equipamento'],
+          ...targets.map((a): [string, string] => [
+            a.id,
+            a.name + (a.kind === 'vm' ? ' · VM' : ' · U' + a.u),
+          ]),
+        ]}
+        onSave={(v) => {
+          setDevice(v)
+          set('')
+        }}
+      />
+      {device && (
+        <Field
+          label="Porta de destino"
+          value={dest}
+          options={[
+            ['', options.length ? 'Escolha uma porta' : 'Sem portas compatíveis livres'],
+            ...options.map((k): [string, string] => {
+              const { p } = resolve(s, k)
+              return [k, p.kind + ' · ' + p.label + (p.rear ? ' · traseira' : '')]
+            }),
+          ]}
+          onSave={set}
+        />
+      )}
+      <B
+        primary
+        disabled={!dest}
+        icon="Cable"
+        text={rack === r.id ? 'Conectar' : 'Conectar racks'}
+        onClick={() => {
+          const c = newLink(s, sel.id, dest)
+          if (
+            change('Conectar ' + locationOf(s, sel.id) + ' → ' + locationOf(s, dest), (x) => x.links.push(c))
+          )
+            select({ kind: 'link', id: c.id })
+        }}
+      />
+    </fieldset>
+  )
+}
+function LinkFields({ s, r, wire: c, change, select, write, open, sel }: InspectorProps & { wire: Link }) {
+  const edit = (fn: (l: Link) => void) =>
+    change('Cabo ' + c.tag, (x) => fn(x.links.find((l) => l.id === c.id)!))
+  return (
+    <section>
+      <h4>Conexão {c.tag}</h4>
+      {[c.a, c.b].map((k, i) => (
+        <B
+          key={k}
+          className="route"
+          icon={i ? 'ArrowRight' : 'EthernetPort'}
+          text={locationOf(s, k)}
+          onClick={() => select({ kind: 'port', id: k })}
+        />
+      ))}
+      {sel.kind === 'link' && (
+        <B icon="QrCode" text="Imprimir etiqueta do cabo" onClick={() => open('label')} />
+      )}
+      {c.demo && (
+        <div className="notice">
+          <Icon name="Info" />
+          Conexão ilustrativa
+        </div>
+      )}
+      <fieldset disabled={!write}>
+        <div className="fields">
+          <Field label="Etiqueta" value={c.tag} onSave={(v) => edit((l) => (l.tag = v))} />
+          <Field label="Metros" value={c.length} onSave={(v) => edit((l) => (l.length = v))} />
+        </div>
+        <Field
+          label="Classificação e cor"
+          value={c.category}
+          options={s.categories.map((a) => [a.id, a.name])}
+          onSave={(v) =>
+            edit((l) => {
+              l.category = v
+              delete l.tint
+            })
+          }
+        />
+        <div className="line">
+          <label className="inline">
+            Cor
+            <input
+              type="color"
+              value={c.tint || s.categories.find((a) => a.id === c.category)!.color}
+              onChange={(e) => edit((l) => (l.tint = e.target.value))}
+            />
+          </label>
+          <B text="Cor da classe" disabled={!c.tint} onClick={() => edit((l) => delete l.tint)} />
+        </div>
+        <div className="fields">
+          <Field
+            label="Espessura"
+            value={c.width}
+            type="number"
+            min={1}
+            max={14}
+            onSave={(v) => edit((l) => (l.width = +v))}
+          />
+          <Field label="Feixe" value={c.group} onSave={(v) => edit((l) => (l.group = v))} />
+        </div>
+        <Field
+          label="Observações"
+          value={c.notes}
+          type="textarea"
+          onSave={(v) => edit((l) => (l.notes = v))}
+        />
+        <label className="inline">
+          <input type="checkbox" checked={c.demo} onChange={() => edit((l) => (l.demo = !l.demo))} />
+          Ilustrativa
+        </label>
+        <h4>Roteamento</h4>
+        <small>Arraste o cabo na vista física para criar pontos de passagem.</small>
+        {s.devices
+          .filter((d) => d.rack === r.id && guides.includes(d.kind))
+          .map((d) => (
+            <label className="inline" key={d.id}>
+              <input
+                type="checkbox"
+                checked={c.via.includes(d.id)}
+                onChange={() =>
+                  edit((l) => {
+                    l.points = []
+                    l.via = l.via.includes(d.id) ? l.via.filter((k) => k !== d.id) : [...l.via, d.id]
+                  })
+                }
+              />
+              {d.name}
+            </label>
+          ))}
+        <B
+          icon="Route"
+          text="Rota automática"
+          onClick={() =>
+            edit((l) => {
+              l.via = []
+              l.points = []
+              l.group = ''
+            })
+          }
+        />
+        <B
+          icon="Unplug"
+          className="danger"
+          text="Desconectar"
+          onClick={() => {
+            if (
+              confirm('Desconectar ' + c.tag + '?') &&
+              change('Desconectar ' + c.tag, (x) => (x.links = x.links.filter((l) => l.id !== c.id)))
+            )
+              select(rackSel)
+          }}
+        />
+      </fieldset>
+    </section>
+  )
+}

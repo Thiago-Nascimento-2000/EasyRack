@@ -1,0 +1,61 @@
+# EasyRack
+
+Editor de infraestrutura física e lógica. Esta entrega contém um espaço de trabalho compartilhado por instalação, com múltiplos racks e locais. A demonstração foi desenhada em SVG com base na fotografia enviada. A altura de 16U, os modelos sem identificação, as medidas e as 25 conexões são estimativas. Confira os dados em campo antes de usá-los em uma intervenção.
+
+## Abrir a instalação local
+
+No Mac preparado, abra **Iniciar.command** ou use http://127.0.0.1:4173 se o servidor estiver em execução. A conta inicial é `admin`. A senha local está em `data/acesso.txt`. Troque-a no menu da conta e guarde a nova senha. O arquivo inicial não acompanha o pacote de código e não é atualizado após a troca.
+
+O servidor local usa SQLite em `data/rackline.sqlite`. Não inclua o diretório `data`, fotos, credenciais ou cópias da rede no repositório público. Para uso simultâneo, salve as alterações antes de mudar de navegador. Em caso de conflito de revisões, exporte uma cópia em JSON e recarregue para comparar os estados.
+
+## Operação
+
+1. Abra o nome do rack no cabeçalho. Use **Ambientes** para cadastrar empresa, unidade, setor e sala. Em **Racks**, crie o gabinete com uma altura de 1 a 100U. O espaço de 19 polegadas usa 540 unidades de desenho. A numeração cresce da base para o topo.
+2. Arraste uma peça para uma posição livre ou clique nela para encaixar no primeiro espaço disponível. No celular, toque no modelo e ajuste U e X no painel. O botão **+** da biblioteca cria um modelo personalizado. Configure largura, altura e cor antes de posicionar as portas. Selecione cada porta e clique na prévia para movê-la.
+3. Clique em uma porta para definir etiqueta, IP, MAC, VLAN, velocidade, PoE, localização e observações. Pressione Enter ou saia do campo para salvar. O ícone de etiqueta mostra as identificações no desenho. O painel permite imprimir um QR Code da porta. Use o domínio final da instalação ao imprimir para outras pessoas. Endereços locais como 127.0.0.1 funcionam apenas na máquina que hospeda o servidor.
+4. Para ligar dispositivos, arraste entre portas livres do mesmo tipo. Também é possível usar a ferramenta de cabo e clicar nas duas pontas. Para outro rack, abra a porta de origem, selecione **Rack de destino**, **Equipamento de destino** e **Porta de destino**, depois **Conectar racks**. A seta lateral abre a outra ponta. O painel permite navegar pelas duas extremidades.
+5. Clique no cabo para alterar classificação, cor, espessura, etiqueta e comprimento. Digite o mesmo nome de feixe para agrupar cabos. Marque guias na ordem de passagem ou arraste um trecho do cabo para criar uma curva manual. Dê dois cliques no ponto para apagá-lo. **Rota automática** remove os pontos, as guias manuais e o feixe daquele cabo.
+6. O patch panel e a tomada ligam os pares correspondentes de frente e trás. Para rastrear além de um switch, informe a porta de uplink nele. A seleção percorre os pares e sobe pelo uplink cadastrado. O sistema não infere a tabela de encaminhamento de um switch. A guia lateral indica a transição entre faces. Use **Traseira** para acessar as tomadas do UCG Ultra, do AP, dos modems e do DVR.
+7. Abra **Virtualização e KVM** para inserir um host KVM ou um switch KVM. Em um host, computador, servidor ou NAS, clique em **Cadastrar VM**. A VM tem de uma a oito interfaces, usa 0U e aparece na topologia. As ligações virtuais são tracejadas. Um switch KVM possui uma porta de rede e quatro pares HDMI e USB. A aplicação documenta esses vínculos, sem executar comandos no hipervisor.
+8. Abra **Inventário** para selecionar o equipamento e registrar manutenção. A chave inglesa no rodapé da biblioteca mostra todos os registros. A pesquisa global encontra nomes, endereços e etiquetas. Para validar uma ligação da demonstração, confirme as duas pontas e desmarque **Ilustrativa**.
+9. **Exportar** gera o diagrama atual completo em SVG, PNG ou PDF. O PDF usa uma imagem de alta resolução. O Excel contém equipamentos, portas, cabos e manutenções de todos os racks. A cópia JSON restaura o projeto inteiro, incluindo modelos e rotas. As contas e o histórico de revisões ficam no banco e exigem um backup próprio.
+10. O menu da conta permite mudar a senha, consultar atalhos e, para administradores, gerenciar usuários. Um leitor pode consultar e exportar dados. Um editor pode alterar o projeto inteiro. Um administrador também pode substituir senhas e perfis. A instalação compartilha os mesmos dados entre as contas e não isola empresas por usuário.
+
+Use **V** para selecionar, **H** para deslocar, **C** para conectar, **0** para ajustar o zoom, **Esc** para cancelar, **Ctrl/⌘ K** para buscar e **Ctrl/⌘ Z** ou **Ctrl/⌘ Shift Z** para desfazer ou refazer. O histórico da sessão guarda até 60 etapas de edição. O banco mantém os últimos 1.000 registros de alterações.
+
+## Instalação a partir do código
+
+Use Node.js 24 e pnpm 11. No primeiro início, defina uma senha de administrador entre 12 e 160 caracteres. O exemplo abaixo gera uma senha privada para o ambiente local.
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm check
+pnpm build
+pnpm test
+umask 077
+mkdir -p data
+test -s data/acesso.txt || openssl rand -hex 20 > data/acesso.txt
+ADMIN_PASSWORD="$(cat data/acesso.txt)" pnpm start
+```
+
+Na segunda execução basta `pnpm start`. A variável ADMIN_PASSWORD só cria a conta inicial em um banco vazio. A criação da conta não redefine senhas existentes. O servidor escuta em 127.0.0.1 por padrão. As variáveis HOST, PORT, DATA_DIR, DATABASE_URL e SECURE_COOKIE controlam a instalação.
+
+## VPS e Dokploy
+
+1. Use um projeto próprio para o EasyRack. Adicione um serviço Docker Compose com este diretório como contexto e `./compose.yaml` como arquivo.
+2. Gere dois valores independentes com `openssl rand -hex 32`. Configure DB_PASSWORD e ADMIN_PASSWORD nas variáveis do serviço. A senha do banco entra em uma URL, por isso use hexadecimal. Mantenha os segredos fora do Git.
+3. Configure o domínio HTTPS para o serviço **app**, porta interna **4173**. O proxy deve preservar o cabeçalho Host. O cookie de produção exige HTTPS. O Compose mantém o PostgreSQL na rede privada e no volume rackline_db. Não publique a porta do banco.
+4. Faça o deploy, confira o estado dos serviços, a resposta de `/health` e a autenticação. Defina uma rotina de backup do PostgreSQL e teste a restauração antes de cadastrar dados reais. O primeiro início cria uma demonstração. Para levar o projeto local à VPS, exporte e restaure o JSON. Verifique o destino antes de substituir os dados.
+
+## Estrutura e validação
+
+- `src/model.ts` reúne os modelos Zod, regras de montagem, portas, pares e rastreamento compartilhados com o servidor.
+- `src/hardware.tsx` e `src/drawing.tsx` renderizam peças e diagramas SVG. As duas vistas leem os mesmos registros.
+- `src/main.tsx`, `src/inspector.tsx`, `src/dialogs.tsx` e `src/ui.tsx` implementam os controles React, as edições, os comandos e a fila de salvamento.
+- `src/output.ts` escreve Excel, PNG, SVG e PDF e gera QR Codes.
+- `server/app.mjs` controla as rotas HTTP, sessões e autorização. `server/store.mjs` persiste o documento com revisão otimista em SQLite ou PostgreSQL. As credenciais usam scrypt e o servidor guarda apenas o resumo do token de sessão.
+- `pnpm test` executa os testes de domínio e API em armazenamento temporário. Para o teste de navegador use Playwright com Chromium instalado em um ambiente de desenvolvimento e execute `node tests/browser.mjs`. CHROMIUM pode indicar o executável e SCREEN um diretório já existente para as capturas. O teste sobe seu próprio servidor e remove o banco temporário ao terminar.
+
+A versão local foi verificada com SQLite e Chromium. O arquivo Compose foi validado com `docker compose config`. O ambiente Docker com PostgreSQL ainda requer teste em um servidor com espaço disponível. As ilustrações são esquemáticas e não substituem medidas de fabricação, profundidade, folgas, carga elétrica ou raio de curvatura especificado pelo fabricante.
+
+Ícones da biblioteca Lucide e fonte Inter estão incluídos com as licenças em `public`.

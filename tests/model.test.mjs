@@ -1,0 +1,112 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  guest,
+  sample,
+  validate,
+  make,
+  instantiate,
+  endpoint,
+  canPlace,
+  trace,
+  newLink,
+  connectionError,
+  removeDevice,
+  vacancy,
+  library,
+} from '../src/model.ts'
+test('Foto de referência com 16U, cabos ilustrativos e persistência sem perdas', () => {
+  const s = sample()
+  assert.equal(s.racks[0].units, 16)
+  assert.equal(s.devices.length, 14)
+  assert.equal(s.links.length, 25)
+  assert.ok(s.links.every((l) => l.demo))
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s)
+})
+test('Todos os modelos físicos cabem em um rack vazio e têm portas internas à face', () => {
+  const s = sample()
+  s.devices = []
+  s.links = []
+  for (const t of library.filter((t) => t.kind !== 'vm')) {
+    const a = instantiate(t, 'principal', 1)
+    assert.ok(vacancy(s, a))
+    validate({ ...s, devices: [a] })
+  }
+})
+test('Encaixe e bloqueio de sobreposição, incluindo itens de largura parcial', () => {
+  const s = sample(),
+    item = instantiate(make('Livre', 'blank'), 'principal', 10)
+  assert.ok(canPlace(s, item))
+  assert.equal(vacancy(s, item).u, 10)
+  for (const u of [0, 1, 9, 11, 17]) assert.equal(canPlace(s, { ...item, u }), false)
+  assert.ok(canPlace(s, { ...item, w: 35, x: 86, u: 5 }))
+  assert.ok(!canPlace(s, { ...item, w: 40, x: 60, u: 5 }))
+  assert.throws(() => validate({ ...s, devices: [...s.devices, { ...item, u: 9 }] }), /sobreposto/)
+})
+test('Recusa ponta inexistente, duplicada e tipo incompatível', () => {
+  const s = sample(),
+    a = s.links[0]
+  assert.match(connectionError(s, a.a, a.b), /conectada/)
+  assert.match(connectionError(s, a.a, 'nada:0'), /inexistente/)
+  const d = s.devices.find((d) => d.kind === 'dvr')
+  assert.match(connectionError(s, a.a, endpoint(d, 0)), /incompatíveis/)
+  s.links.push(newLink(s, a.a, a.b))
+  assert.throws(() => validate(s), /conectada/)
+})
+test('Rastreia LAN, uplink, patch panel, tomada e estação sem misturar circuitos', () => {
+  const s = sample()
+  s.links = []
+  s.devices = []
+  const add = (d, u) => {
+    const item = instantiate(d, 'principal', u)
+    s.devices.push(item)
+    return item
+  }
+  const router = add(make('Gateway', 'gateway', 1), 1),
+    sw = add(make('SW', 'switch', 24), 2),
+    p = add(make('Painel', 'patch', 24), 3)
+  const outlet = add(
+      library.find((d) => d.kind === 'outlet'),
+      4,
+    ),
+    pc = add(make('Financeiro', 'pc', 1), 5)
+  sw.meta.uplink = '23'
+  const join = (a, i, b, j) => s.links.push(newLink(s, endpoint(a, i), endpoint(b, j)))
+  join(router, 0, sw, 23)
+  join(sw, 7, p, 7)
+  join(p, 31, outlet, 1)
+  join(outlet, 0, pc, 0)
+  join(sw, 1, p, 1)
+  validate(s)
+  const result = trace(s, endpoint(pc, 0))
+  assert.equal(result.wires.size, 4)
+  assert.ok(result.found.has(endpoint(router, 0)))
+  assert.ok(!result.found.has(endpoint(sw, 1)))
+  removeDevice(s, p.id)
+  assert.equal(validate(s).links.length, 2)
+})
+test('Uma ligação entre racks continua vinculada após mover equipamento', () => {
+  const s = sample(),
+    c = s.links[0],
+    d = s.devices[0]
+  s.racks.push({ ...s.racks[0], id: 'outra' })
+  d.u = 1
+  d.rack = 'outra'
+  assert.equal(validate(s).links[0].a, c.a)
+})
+test('VM exige host, não ocupa U e protege o host contra exclusão acidental', () => {
+  const s = sample()
+  const host = instantiate(
+    library.find((a) => a.name === 'Computador'),
+    'principal',
+    10,
+  )
+  const vm = guest(host, 'Financeiro', 3)
+  assert.equal(canPlace(s, vm), false)
+  s.devices.push(host, vm)
+  assert.equal(validate(s).devices.at(-1).ports.length, 3)
+  assert.throws(() => removeDevice(s, host.id), /VMs/)
+  removeDevice(s, vm.id)
+  removeDevice(s, host.id)
+  assert.equal(validate(s).devices.length, 14)
+})

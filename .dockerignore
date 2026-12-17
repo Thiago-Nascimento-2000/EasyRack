@@ -1,0 +1,16 @@
+*
+!package.json
+!pnpm-lock.yaml
+!src/**
+!tsconfig.json
+!public/**
+public/app.*
+!server/**
+!tests/**
+!build.mjs
+
+**/.env*
+**/*.dump
+**/*.sqlite*
+**/*.pem
+**/*.key

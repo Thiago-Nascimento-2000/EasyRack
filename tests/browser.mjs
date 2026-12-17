@@ -1,0 +1,263 @@
+// Teste de integração com navegador isolado, servidor e banco descartáveis.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { unzipSync } from 'fflate'
+const { chromium } = createRequire(import.meta.url)('playwright')
+const dir = mkdtempSync(join(tmpdir(), 'rackline-e2e-'))
+const password = randomUUID(),
+  url = 'http://127.0.0.1:4379'
+const server = spawn(process.execPath, ['server/app.mjs'], {
+  env: {
+    ...process.env,
+    DATABASE_URL: '',
+    PORT: '4379',
+    HOST: '127.0.0.1',
+    ADMIN_PASSWORD: password,
+    DATA_DIR: dir,
+    SECURE_COOKIE: 'false',
+  },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+let browser
+try {
+  await new Promise((ok, no) => {
+    server.stdout.once('data', ok)
+    server.once('exit', no)
+  })
+  browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(3500)
+  const errors = []
+  page.on('pageerror', (e) => {
+    console.error(e)
+    errors.push(e.message)
+  })
+  page.on('console', (m) => {
+    if (m.type() === 'warning') console.log(m.text().slice(0, 120))
+  })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const click = (name) => button(name).click()
+  const waitSave = () => page.getByText('Salvo', { exact: true }).waitFor()
+  const screen = async (name) => {
+    if (process.env.SCREEN) await page.screenshot({ path: join(process.env.SCREEN, name + '.png') })
+  }
+  const close = () => click('Fechar')
+  await page.goto(url)
+  await page.locator('[name=name]').fill('admin')
+  await screen('login')
+  await page.locator('[name=password]').fill(password)
+  await click('Entrar')
+  await page.locator('#diagram').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  await page.mouse.move(5, 5)
+  await screen('rack')
+  if (process.env.SCREEN) {
+    const ap = page.locator('.hardware').filter({ hasText: 'AP UniFi' }).first()
+    const gateway = page.locator('.hardware').filter({ hasText: 'UCG Ultra' }).first()
+    const a = await ap.boundingBox(),
+      g = await gateway.boundingBox()
+    assert.ok(g.width / g.height > 3)
+    assert.ok((await ap.locator('circle').count()) >= 4)
+    await page.screenshot({
+      path: join(process.env.SCREEN, 'frente.png'),
+      clip: { x: g.x - 12, y: a.y - 4, width: a.x + a.width - g.x + 24, height: g.y + g.height - a.y + 46 },
+    })
+  }
+
+  for (const [width, height] of [
+    [1024, 768],
+    [768, 960],
+    [390, 844],
+    [320, 640],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await screen('rack' + width)
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await click('Topologia')
+  await screen('logic')
+  await click('Visão física')
+  await click('Traseira')
+  await screen('back')
+  await click('Frente')
+  await click('Alternar tema')
+  await screen('dark')
+  await click('Alternar tema')
+  await click('Exportar')
+  for (const type of ['SVG', 'PNG', 'PDF', 'Excel']) {
+    const ready = page.waitForEvent('download')
+    await click(type === 'Excel' ? 'Inventário completo (.xlsx)' : type)
+    const download = await ready
+    const bytes = await (await import('node:fs/promises')).readFile(await download.path())
+    console.log('Exportação', type, bytes.length)
+    assert.ok(bytes.length > 1000)
+    if (type === 'Excel') assert.ok(unzipSync(bytes)['xl/worksheets/sheet4.xml'])
+    if (type === 'PDF') assert.equal(bytes.subarray(0, 4).toString(), '%PDF')
+    if (process.env.SCREEN) writeFileSync(join(process.env.SCREEN, download.suggestedFilename()), bytes)
+  }
+  await close()
+  await click('Novo equipamento')
+  await click('Adicionar à biblioteca')
+  await waitSave()
+  await page.getByText('Equipamento personalizado', { exact: true }).first().click()
+  await page.locator('.inspector h3').getByText('Equipamento personalizado').waitFor()
+  await click('Desfazer')
+  await click('Refazer')
+  await waitSave()
+  await page.reload()
+  await page.getByText('Equipamento personalizado', { exact: true }).first().waitFor()
+  await page.locator('.breadcrumb').click()
+  await click('Novo rack')
+  await page.getByLabel('Nome do rack').fill('Teste físico')
+  await click('6U')
+  await click('Criar rack')
+  const librarySwitch = page.locator('.part').filter({ hasText: 'Switch 8 portas' })
+  const targetUnit = page.locator('#diagram [data-unit="6"]')
+  await librarySwitch.dragTo(targetUnit)
+  await page.locator('.hardware').first().waitFor()
+  await page.getByText('Patch panel CAT6', { exact: true }).click()
+  await waitSave()
+  const devices = page.locator('#diagram .hardware')
+  assert.equal(await devices.count(), 2)
+  const a = page.locator('.target').nth(0),
+    b = page.locator('.target').nth(8)
+  await a.dragTo(b)
+  await page.locator('#diagram .wire').waitFor()
+  await page.getByLabel('Etiqueta', { exact: true }).fill('Financeiro 05')
+  await page.getByLabel('Etiqueta', { exact: true }).press('Tab')
+  await waitSave()
+  await click('Topologia')
+  await page.locator('#diagram .wire').waitFor()
+  await click('Visão física')
+  await click('Ocultar cabos')
+  await a.click()
+  await page.getByText('Trajeto documentado').waitFor()
+  await click('Mostrar cabos')
+  await click('Pesquisa global (⌘ K)')
+  await page.locator('dialog input').fill('Financeiro 05')
+  await page.locator('dialog .item').filter({ hasText: 'Financeiro 05' }).click()
+  await page.getByText('Conexão Financeiro 05').waitFor()
+  await screen('cable')
+  // A curva deve aceitar um ponto manual e retornar ao traçado automático.
+  const coord = await page
+    .locator('.wire .hit')
+    .first()
+    .evaluate((path) => {
+      const pt = path.getPointAtLength(path.getTotalLength() * 0.4).matrixTransform(path.getScreenCTM())
+      return { x: pt.x, y: pt.y }
+    })
+  await page.mouse.move(coord.x, coord.y)
+  await page.mouse.down()
+  await page.mouse.move(coord.x + 25, coord.y + 44, { steps: 6 })
+  await page.mouse.up()
+  await page.locator('[data-bend]').waitFor()
+  await click('Rota automática')
+  assert.equal(await page.locator('[data-bend]').count(), 0)
+  await waitSave()
+  await click('Exportar')
+  await page.getByText(/Etiqueta ·/).click()
+  await page.locator('.sticker img').waitFor()
+  await close()
+  await page.locator('.search input').fill('Host KVM')
+  await page.locator('.part').filter({ hasText: 'Host KVM' }).click()
+  await click('Cadastrar VM')
+  await page.getByLabel('Nome da VM').fill('Servidor financeiro')
+  await click('Criar máquina virtual')
+  await page.locator('.inspector h3').getByText('Servidor financeiro').waitFor()
+  await waitSave()
+  await screen('vm')
+  await click('Visão física')
+  await click('Frente')
+  await page.locator('.target').nth(1).click()
+  const label = page.getByLabel('Etiqueta da porta RJ45')
+  await label.fill('Financeiro RJ02')
+  await label.press('Tab')
+  await waitSave()
+  await click('Imprimir etiqueta da porta')
+  await page
+    .locator('.sticker')
+    .getByText(/Financeiro RJ02/)
+    .waitFor()
+  await close()
+  const pick = async (title, text) => {
+    const input = page.getByRole('combobox', { name: title })
+    const value = await input.locator('option').filter({ hasText: text }).first().getAttribute('value')
+    await input.selectOption(value)
+  }
+  await screen('selectrack')
+  await pick('Rack de destino', 'Rack principal')
+  await pick('Equipamento de destino', 'Patch panel 01')
+  await pick('Porta de destino', 'RJ45 · 02')
+  await click('Conectar racks')
+  await waitSave()
+  await screen('interrack')
+  await page.locator('.inspector .route').filter({ hasText: 'Rack principal' }).first().click()
+  await page.locator('.breadcrumb').filter({ hasText: 'Rack principal' }).waitFor()
+  await page.locator('.inspector .route').filter({ hasText: 'Financeiro RJ02' }).first().waitFor()
+  await page.reload()
+  await click('Pesquisa global (⌘ K)')
+  await page.locator('dialog input').fill('Financeiro RJ02')
+  await page.locator('dialog .item').filter({ hasText: 'Financeiro RJ02' }).first().click()
+  await label.waitFor()
+  assert.equal(await label.inputValue(), 'Financeiro RJ02')
+  await click('Administração')
+  await page.locator('.identity').first().waitFor()
+  for (const [login, role] of [
+    ['suporte', 'editor'],
+    ['consulta', 'leitor'],
+  ]) {
+    await click('Novo usuário')
+    await page.locator('[name=login]').fill(login)
+    await page.locator('[name=role]').selectOption(role)
+    await page.locator('[name=password]').fill(password)
+    await page.locator('[name=repeat]').fill(password)
+    await click('Criar usuário')
+    await button('Editar ' + login).waitFor()
+  }
+  await click('Bloquear consulta')
+  await click('Bloquear usuário')
+  await button('Reativar consulta').waitFor()
+  await page.reload()
+  await button('Reativar consulta').waitFor()
+  await screen('admin')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await screen('admin390')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await click('Reativar consulta')
+  await click('Reativar usuário')
+  await button('Bloquear consulta').waitFor()
+  await click('Editar suporte')
+  await page.locator('[name=login]').fill('tecnico')
+  await click('Salvar alterações')
+  await click('Redefinir senha de tecnico')
+  const nextPassword = randomUUID()
+  await page.locator('[name=password]').fill(nextPassword)
+  await page.locator('[name=repeat]').fill(nextPassword)
+  await click('Redefinir senha')
+  await page.locator('dialog').waitFor({ state: 'hidden' })
+  await click('Sair')
+  await page.locator('[name=name]').fill('tecnico')
+  await page.locator('[name=password]').fill(nextPassword)
+  await click('Entrar')
+  await page.getByText('Acesso restrito').waitFor()
+  await click('Voltar ao editor')
+  await page.locator('#diagram').waitFor()
+  assert.equal(await button('Administração').count(), 0)
+  await click('Minha conta')
+  await page.locator('[name=current]').fill(nextPassword)
+  await page.locator('[name=login]').fill('novo.login')
+  await click('Salvar credenciais')
+  await page.getByText('Credenciais atualizadas').waitFor()
+  assert.deepEqual(errors, [])
+  console.log('Fluxo concluído')
+} finally {
+  await browser?.close()
+  server.kill()
+  rmSync(dir, { recursive: true })
+}

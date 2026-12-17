@@ -1,0 +1,327 @@
+import { strToU8, zipSync } from 'fflate'
+import qr from 'qrcode-generator'
+import {
+  locationOf,
+  type State,
+  type Device,
+  type Rack,
+  describe,
+  cableAt,
+  endpoint,
+  other,
+} from './model.ts'
+export function download(file: string, content: string | Uint8Array | Blob, mime = 'text/plain') {
+  const blob =
+    content instanceof Blob
+      ? content
+      : new Blob([typeof content === 'string' ? content : new Uint8Array(content)], { type: mime })
+  const url = URL.createObjectURL(blob),
+    a = document.createElement('a')
+  a.href = url
+  a.download = file
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
+export function assetUrl(id: string) {
+  const url = new URL(location.origin)
+  url.hash = 'item=' + encodeURIComponent(id)
+  return url.href
+}
+export function sticker(item: { id: string }) {
+  const code = qr(0, 'M')
+  code.addData(assetUrl(item.id))
+  code.make()
+  return code.createDataURL(6, 20)
+}
+const escapeXml = (value: unknown) =>
+  String(value ?? '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+// Inline strings mantêm IPs, etiquetas e zeros à esquerda como texto literal.
+export function workbook(s: State) {
+  const files: Record<string, Uint8Array> = {}
+  const add = (name: string, xml: string) =>
+    (files[name] = strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + xml))
+  const ns = 'http://schemas.openxmlformats.org/',
+    sheet = ns + 'spreadsheetml/2006/main',
+    rel = ns + 'officeDocument/2006/relationships',
+    pack = ns + 'package/2006/relationships'
+  const tables: Record<string, string[][]> = {
+    Equipamentos: [
+      [
+        'Empresa',
+        'Unidade',
+        'Setor',
+        'Ambiente',
+        'Rack',
+        'U inicial',
+        'Altura',
+        'Nome',
+        'Fabricante',
+        'Modelo',
+        'Série',
+        'Patrimônio',
+        'IP',
+        'VLAN',
+        'MAC',
+        'Observações',
+        'Host da VM',
+      ],
+    ],
+    Portas: [
+      [
+        'Equipamento',
+        'Porta',
+        'Face',
+        'Tipo',
+        'Destino',
+        'Cabo',
+        'IP',
+        'MAC',
+        'VLAN',
+        'Velocidade',
+        'PoE',
+        'Setor',
+        'Localização',
+        'Status',
+        'Observações',
+      ],
+    ],
+    Cabos: [
+      [
+        'Etiqueta',
+        'Origem',
+        'Destino',
+        'Classe',
+        'Cor',
+        'Comprimento (m)',
+        'Grupo',
+        'Ilustrativo',
+        'Observações',
+      ],
+    ],
+    Manutenções: [['Equipamento', 'Data', 'Serviço']],
+  }
+  for (const d of s.devices) {
+    const r = s.racks.find((v) => v.id === d.rack)!,
+      p = s.places.find((v) => v.id === r.place)!,
+      m = d.meta
+    tables.Equipamentos.push([
+      p.company,
+      p.unit,
+      p.sector,
+      p.room,
+      r.name,
+      d.kind === 'vm' ? 'Virtual' : String(d.u),
+      d.kind === 'vm' ? '0' : String(d.h),
+      d.name,
+      d.brand,
+      d.model,
+      m.serial,
+      m.asset,
+      m.ip,
+      m.vlan,
+      m.mac,
+      m.notes,
+      s.devices.find((h) => h.id === m.host)?.name || '',
+    ])
+    d.ports.forEach((a, i) => {
+      const k = endpoint(d, i),
+        l = cableAt(s, k),
+        b = a.meta
+      tables.Portas.push([
+        d.name,
+        a.label,
+        a.rear ? 'Traseira' : 'Frente',
+        a.kind,
+        l ? locationOf(s, other(l, k)) : '',
+        l?.tag || '',
+        b.ip,
+        b.mac,
+        b.vlan,
+        b.speed,
+        b.poe,
+        b.sector,
+        b.location,
+        b.status,
+        b.notes,
+      ])
+    })
+  }
+  for (const c of s.links) {
+    const a = s.categories.find((v) => v.id === c.category)!
+    tables.Cabos.push([
+      c.tag,
+      locationOf(s, c.a),
+      locationOf(s, c.b),
+      a.name,
+      c.tint || a.color,
+      c.length,
+      c.group,
+      c.demo ? 'Sim' : 'Não',
+      c.notes,
+    ])
+  }
+  s.maintenance.forEach((m) => tables.Manutenções.push([m.name, m.date, m.notes]))
+  const names = Object.keys(tables)
+  add(
+    '[Content_Types].xml',
+    '<Types xmlns="' +
+      ns +
+      'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+      names
+        .map(
+          (_, i) =>
+            '<Override PartName="/xl/worksheets/sheet' +
+            (i + 1) +
+            '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+        )
+        .join('') +
+      '</Types>',
+  )
+  add(
+    '_rels/.rels',
+    '<Relationships xmlns="' +
+      pack +
+      '"><Relationship Id="rId1" Type="' +
+      rel +
+      '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+  )
+  add(
+    'xl/workbook.xml',
+    '<workbook xmlns="' +
+      sheet +
+      '" xmlns:r="' +
+      rel +
+      '"><sheets>' +
+      names
+        .map((n, i) => '<sheet name="' + n + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>')
+        .join('') +
+      '</sheets></workbook>',
+  )
+  add(
+    'xl/_rels/workbook.xml.rels',
+    '<Relationships xmlns="' +
+      pack +
+      '">' +
+      names
+        .map(
+          (n, i) =>
+            '<Relationship Id="rId' +
+            (i + 1) +
+            '" Type="' +
+            rel +
+            '/worksheet" Target="worksheets/sheet' +
+            (i + 1) +
+            '.xml"/>',
+        )
+        .join('') +
+      '</Relationships>',
+  )
+  names.forEach((n, i) =>
+    add(
+      'xl/worksheets/sheet' + (i + 1) + '.xml',
+      '<worksheet xmlns="' +
+        sheet +
+        '"><cols><col min="1" max="20" width="24" customWidth="1"/></cols><sheetData>' +
+        tables[n]
+          .map(
+            (row, j) =>
+              '<row r="' +
+              (j + 1) +
+              '">' +
+              row
+                .map(
+                  (v, k) =>
+                    '<c r="' +
+                    String.fromCharCode(65 + k) +
+                    (j + 1) +
+                    '" t="inlineStr"><is><t xml:space="preserve">' +
+                    escapeXml(v) +
+                    '</t></is></c>',
+                )
+                .join('') +
+              '</row>',
+          )
+          .join('') +
+        '</sheetData></worksheet>',
+    ),
+  )
+  return zipSync(files)
+}
+// PDF de uma página com o diagrama inteiro em alta resolução.
+function pdf(c: HTMLCanvasElement) {
+  const jpg = atob(c.toDataURL('image/jpeg', 0.96).split(',')[1]),
+    w = 800,
+    h = Math.round((w * c.height) / c.width)
+  const op = 'q ' + w + ' 0 0 ' + h + ' 0 0 cm /Img Do Q'
+  let data = '%PDF-1.4\n',
+    offsets = '0000000000 65535 f \n'
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' +
+      w +
+      ' ' +
+      h +
+      '] /Resources << /XObject << /Img 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /XObject /Subtype /Image /Width ' +
+      c.width +
+      ' /Height ' +
+      c.height +
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' +
+      jpg.length +
+      ' >>\nstream\n' +
+      jpg +
+      '\nendstream',
+    '<< /Length ' + op.length + ' >>\nstream\n' + op + '\nendstream',
+  ]
+  objs.forEach((obj, i) => {
+    offsets += String(data.length).padStart(10, '0') + ' 00000 n \n'
+    data += i + 1 + ' 0 obj\n' + obj + '\nendobj\n'
+  })
+  data +=
+    'xref\n0 6\n' + offsets + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + data.length + '\n%%EOF'
+  return Uint8Array.from(data, (v) => v.charCodeAt(0))
+}
+export async function diagram(el: SVGSVGElement, name: string, format: string, demo: boolean) {
+  const svg = el.cloneNode(true) as SVGSVGElement
+  svg.removeAttribute('style')
+  let { width, height } = el.viewBox.baseVal
+  const footer = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  footer.setAttribute('y', String(height + 20))
+  footer.setAttribute('x', '20')
+  footer.setAttribute('fill', '#64748b')
+  footer.setAttribute('font-size', '13')
+  footer.textContent = name + (demo ? '   •   Demonstração com conexões ilustrativas' : '')
+  svg.append(footer)
+  height += 36
+  svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
+  svg.setAttribute('width', String(width))
+  svg.setAttribute('height', String(height))
+  const text = new XMLSerializer().serializeToString(svg)
+  if (format === 'SVG') return download(name + '.svg', text, 'image/svg+xml')
+  const img = new Image(),
+    url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }))
+  try {
+    img.src = url
+    await img.decode()
+    const c = document.createElement('canvas'),
+      scale = Math.min(3, 8000 / Math.max(width, height), Math.sqrt(15000000 / (width * height)))
+    c.width = Math.floor(width * scale)
+    c.height = Math.floor(height * scale)
+    const ctx = c.getContext('2d')!
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0, 0, c.width, c.height)
+    ctx.drawImage(img, 0, 0, c.width, c.height)
+    if (format === 'PDF') download(name + '.pdf', pdf(c), 'application/pdf')
+    else
+      c.toBlob((b) => {
+        if (b) download(name + '.png', b)
+      })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
