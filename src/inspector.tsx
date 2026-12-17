@@ -8,6 +8,10 @@ import {
   type Link,
   type Port,
   hostKinds,
+  portable,
+  locationLabel,
+  nextOutside,
+  vacancy,
   locationOf,
   endpoint,
   cableAt,
@@ -46,7 +50,9 @@ export function Inspector(props: InspectorProps) {
   const d = port?.d || dev.find((v) => sel.kind === 'device' && v.id === sel.id)
   const wire = sel.kind === 'link' ? links.find((v) => v.id === sel.id) : port ? cableAt(s, sel.id) : null
   const place = s.places.find((p) => p.id === r.place)!
-  const slots = Array.from({ length: r.units }, (_, i) => dev.some((d) => d.u <= i + 1 && d.u + d.h > i + 1)),
+  const slots = Array.from({ length: r.units }, (_, i) =>
+      dev.some((d) => !d.outside && d.kind !== 'vm' && d.u <= i + 1 && d.u + d.h > i + 1),
+    ),
     used = slots.filter(Boolean).length
   const pct = Math.round((used / r.units) * 100)
   const goPort = (id: string) => select({ kind: 'port', id })
@@ -103,6 +109,9 @@ export function Inspector(props: InspectorProps) {
                   ['Setor', place.sector],
                   ['Ambiente', place.room],
                   ['Equipamentos', String(dev.length)],
+                  ...(dev.some((d) => d.outside)
+                    ? [['Fora do rack', String(dev.filter((d) => d.outside).length)]]
+                    : []),
                   ['Conexões', String(links.length)],
                 ].map(([k, v]) => (
                   <div key={k}>
@@ -174,7 +183,9 @@ export function Inspector(props: InspectorProps) {
                   )}
                   <div className="grow">
                     <h3>{d.name}</h3>
-                    <small>{d.kind === 'vm' ? 'Máquina virtual' : (d.brand || d.model) + ' · U' + d.u}</small>
+                    <small>
+                      {d.kind === 'vm' ? 'Máquina virtual' : (d.brand || d.model) + ' · ' + locationLabel(d)}
+                    </small>
                   </div>
                 </div>
                 {port && (
@@ -210,7 +221,7 @@ export function Inspector(props: InspectorProps) {
                           options={dev.filter((a) => hostKinds.includes(a.kind)).map((a) => [a.id, a.name])}
                           onSave={(v) => deviceEdit((a) => (a.meta.host = v))}
                         />
-                      ) : (
+                      ) : d.outside ? null : (
                         <>
                           <Field
                             label="Unidade (U)"
@@ -229,8 +240,28 @@ export function Inspector(props: InspectorProps) {
                         </>
                       )}
                     </div>
+                    {portable(d) && (
+                      <B
+                        text={d.outside ? 'Instalar no rack' : 'Colocar fora do rack'}
+                        onClick={() => {
+                          change(
+                            'Mover ' + d.name + (d.outside ? ' para o rack' : ' para fora do rack'),
+                            (x) => {
+                              const item = x.devices.find((a) => a.id === d.id)!
+                              if (!item.outside) item.outside = nextOutside(x, item)
+                              else {
+                                const dest = vacancy(x, { ...item, outside: undefined })
+                                if (!dest) throw Error('Sem espaço livre para instalar no rack')
+                                Object.assign(item, dest)
+                              }
+                            },
+                          )
+                        }}
+                      />
+                    )}
                     {meta(
                       {
+                        ...(['phone', 'voip'].includes(d.kind) ? { extension: 'Ramal' } : {}),
                         serial: 'Nº de série',
                         asset: 'Patrimônio',
                         ip: 'Endereço IP',
@@ -283,7 +314,7 @@ export function Inspector(props: InspectorProps) {
                             }}
                             onClick={() => goPort(k)}
                           >
-                            {p.rear ? 'T' : ''}
+                            {p.rear && !d.outside ? 'T' : ''}
                             {p.label}
                           </button>
                         )
@@ -403,10 +434,7 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
         value={device}
         options={[
           ['', 'Escolha um equipamento'],
-          ...targets.map((a): [string, string] => [
-            a.id,
-            a.name + (a.kind === 'vm' ? ' · VM' : ' · U' + a.u),
-          ]),
+          ...targets.map((a): [string, string] => [a.id, a.name + ' · ' + locationLabel(a)]),
         ]}
         onSave={(v) => {
           setDevice(v)

@@ -81,7 +81,7 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 ### Como organizar os racks e os cabos
 
 - Use **Novo rack** no topo. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*. Clique no nome do rack para buscar outro, editar a identificação ou trocar de ambiente.
-- Com **Selecionar (V)**, arraste o corpo de um equipamento para fora do rack ou até a área de descarte. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
+- Com **Selecionar (V)**, arraste um equipamento até a lixeira para excluí-lo. Soltar fora do rack também remove equipamentos de montagem fixa. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
 - Para trocar de porta, arraste a ponta conectada até outra porta livre e compatível. O verde indica um destino válido. O vermelho mantém a ligação original. A etiqueta, a cor e as curvas permanecem no mesmo cabo.
 - Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dois cliques removem um ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
 
@@ -95,6 +95,17 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 ![Pontos de ajuste da curva em um rack etiquetado](docs/images/curvas.png)
 
 </details>
+
+### Computadores e telefones fora do rack
+
+Em **Computadores e telefonia**, clique no aparelho para posicioná-lo ao lado do rack. Para mover uma peça existente, arraste-a para a área livre ou use **Colocar fora do rack** nas propriedades. O aparelho continua associado ao rack e aparece no inventário com 0U. Para trazê-lo de volta, arraste-o para uma posição livre ou use **Instalar no rack**. Para excluí-lo, use a lixeira.
+
+- **Computador** tem monitor, gabinete e portas LAN, HDMI e USB. **Mini PC** é o modelo compacto.
+- **Telefone IP** tem duas portas RJ45. Ligue o switch à LAN do telefone e a porta PC à LAN do computador.
+- **Telefone fixo** usa RJ11. Conecte-o à **Tomada telefônica** ou à porta TEL de um novo Modem Claro.
+- Preencha **Ramal** nas propriedades do telefone para encontrar o aparelho pela pesquisa global e incluir o número no Excel.
+
+![Computador, telefone IP e telefone fixo ao lado do rack com as respectivas conexões](docs/images/telefonia.png)
 
 ### Como conectar dois racks
 

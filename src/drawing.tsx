@@ -5,6 +5,9 @@ import {
   type XY,
   type Link,
   virtualLink,
+  footprint,
+  rackHeight,
+  locationLabel,
   routeView,
   routePoints,
   rackTitle,
@@ -15,11 +18,58 @@ import {
   U,
   W,
 } from './model.ts'
-import { Definitions, Face, Jack, Screw } from './hardware'
+import { Definitions, Face, Body, Jack, Screw } from './hardware'
 export type Selection = { kind: 'device' | 'port' | 'link' | 'rack'; id: string }
-export const top = (r: Rack, d: Device) => 28 + (r.units - d.u - d.h + 1) * U
-const left = (d: Device, back: boolean) => 55 + (back ? W - d.x - d.w : d.x)
+export const top = (r: Rack, d: Device) => d.outside?.y ?? 28 + (r.units - d.u - d.h + 1) * U
+export const left = (d: Device, back: boolean) => d.outside?.x ?? 55 + (back ? W - d.x - d.w : d.x)
 const networkHeight = (d: Device) => 62 + Math.ceil(d.ports.length / 12) * 21
+function deskPort(d: Device, index: number) {
+  const { w, h } = footprint(d)
+  return { x: w / 2 + (index - (d.ports.length - 1) / 2) * 48, y: h - 15 }
+}
+function Desk({
+  d,
+  lit,
+  found,
+  back,
+}: {
+  d: Device
+  lit: Record<string, string>
+  found: Set<string>
+  back: boolean
+}) {
+  const { w, h } = footprint(d)
+  return (
+    <g data-external={d.id}>
+      <Body t={{ ...d, w, h: (h - 64) / U }} rear={back} />
+      <rect x="0" y={h - 61} width={w} height="61" rx="7" fill="#172437" stroke="#536175" />
+      <text
+        y={h - 44}
+        x={w / 2}
+        textAnchor="middle"
+        fontSize="14"
+        fontWeight="bold"
+        fill="#f4f8ff"
+        textLength={d.name.length * 8 > w - 12 ? w - 12 : undefined}
+        lengthAdjust="spacingAndGlyphs"
+      >
+        {d.name.slice(0, 30)}
+      </text>
+      {d.ports.map((p, i) => {
+        const k = endpoint(d, i),
+          pt = deskPort(d, i)
+        return (
+          <g key={i}>
+            <text x={pt.x} y={h - 28} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#c7daf7">
+              {p.label.slice(0, 7)}
+            </text>
+            <Jack k={k} p={{ ...p, ...pt }} on={lit[k]} selected={found.has(k)} />
+          </g>
+        )
+      })}
+    </g>
+  )
+}
 export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
   const devices = s.devices.filter((d) => d.rack === r.id && (logical || d.kind !== 'vm'))
   const nodes = devices.filter((d) => d.ports.length)
@@ -68,6 +118,10 @@ export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
       const q = positions.get(d.id)!
       return { x: q.x + 20 + (i % 12) * 20, y: q.y + 60 + Math.floor(i / 12) * 21 }
     }
+    if (d.outside) {
+      const pt = deskPort(d, i)
+      return { x: d.outside.x + pt.x, y: d.outside.y + pt.y }
+    }
     // Um cabo que troca de face entra pela guia lateral. A outra ponta é exibida na face oposta.
     if (p.rear !== back) {
       const c = s.links.find((l) => l.a === k || l.b === k)
@@ -79,13 +133,29 @@ export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
     }
     return { x: left(d, back) + (back ? d.w - p.x : p.x), y: top(r, d) + p.y }
   }
+  let minX = 0,
+    minY = 0,
+    maxX = 650,
+    maxY = rackHeight(r)
+  if (!logical)
+    for (const d of devices) {
+      if (!d.outside) continue
+      const { x, y } = d.outside,
+        { w, h } = footprint(d)
+      minX = Math.min(minX, x - 40)
+      minY = Math.min(minY, y - 38)
+      maxX = Math.max(maxX, x + w + 40)
+      maxY = Math.max(maxY, y + h + 64)
+    }
   return {
+    minX,
+    minY,
     devices,
     nodes,
     positions,
     pos,
-    width: logical ? Math.max(650, right) : 650,
-    height: logical ? Math.max(440, bottom) : r.units * U + 56,
+    width: logical ? Math.max(650, right) : maxX - minX,
+    height: logical ? Math.max(440, bottom) : maxY - minY,
   }
 }
 // A área de interação usa exatamente os mesmos segmentos de Bézier do desenho.
@@ -159,6 +229,48 @@ export function route(
     const anchor = pos(group[0].a)
     const x = (anchor.x < 320 ? 80 : 563) + lane
     return curve([a, { x, y: a.y + 30 + offset }, { x, y: b.y - 25 + offset }, b])
+  }
+  // A saída das estações fica abaixo do aparelho. Leve o cabo pela lateral,
+  // liberando o monitor, o teclado do telefone e as demais portas.
+  const localDesk = (k: string) => {
+    const d = resolve(s, k).d
+    return d.rack === r.id && d.outside ? d : undefined
+  }
+  const A = localDesk(l.a),
+    B = localDesk(l.b)
+  if (A || B) {
+    const station = (A || B)!,
+      point = station.outside!
+    const side = point.x > 625 ? 1 : -1
+    let lane = (side > 0 ? 650 : 0) + offset
+    if (A && B) {
+      const edge = (d: Device) => (side > 0 ? d.outside!.x + footprint(d).w : d.outside!.x)
+      lane = (side > 0 ? Math.max(edge(A), edge(B)) : Math.min(edge(A), edge(B))) + side * 23
+    }
+    const y1 = a.y + (A ? 36 : 25) + offset,
+      y2 = b.y + (B ? 36 : 25) + offset
+    if (Math.abs(y1 - y2) < 40) return 'M' + [a.x, a.y] + ' C' + [a.x, y1 + 12, b.x, y2 + 12, b.x, b.y]
+    const r1 = Math.min(18, Math.abs(lane - a.x) / 2) * Math.sign(lane - a.x)
+    const r2 = Math.min(18, Math.abs(lane - b.x) / 2) * Math.sign(lane - b.x)
+    const bend = Math.sign(y2 - y1) * 18
+    return (
+      'M' +
+      [a.x, a.y] +
+      ' Q' +
+      [a.x, y1, a.x + r1, y1] +
+      ' H' +
+      (lane - r1) +
+      ' Q' +
+      [lane, y1, lane, y1 + bend] +
+      ' V' +
+      (y2 - bend) +
+      ' Q' +
+      [lane, y2, lane - r2, y2] +
+      ' H' +
+      (b.x + r2) +
+      ' Q' +
+      [b.x, y2, b.x, b.y]
+    )
   }
   if (resolve(s, l.a).p.rear !== resolve(s, l.b).p.rear) {
     const front = resolve(s, l.a).p.rear === back ? a : b,
@@ -252,11 +364,16 @@ export function Drawing({
   pan,
 }: CanvasProps) {
   const geo = layout(s, r, logical, back),
-    { devices, nodes, positions, width, height, pos } = geo
+    { devices, nodes, positions, pos } = geo,
+    height = rackHeight(r)
   const cables = s.links.filter(
     (l) =>
       (logical || !virtualLink(s, l)) &&
-      [l.a, l.b].some((k) => resolve(s, k).d.rack === r.id && (logical || resolve(s, k).p.rear === back)),
+      [l.a, l.b].some(
+        (k) =>
+          resolve(s, k).d.rack === r.id &&
+          (logical || resolve(s, k).d.outside || resolve(s, k).p.rear === back),
+      ),
   )
   const selected = s.links.find((l) => sel.kind === 'link' && sel.id === l.id)
   const { found, wires } = trace(s, sel.kind === 'port' ? sel.id : selected?.a || '')
@@ -275,7 +392,7 @@ export function Drawing({
     <svg
       id="diagram"
       ref={svgRef}
-      viewBox={'0 0 ' + width + ' ' + height}
+      viewBox={[geo.minX, geo.minY, geo.width, geo.height].join(' ')}
       xmlns="http://www.w3.org/2000/svg"
       style={{ transform: 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')' }}
       fontFamily="Arial, sans-serif"
@@ -322,7 +439,7 @@ export function Drawing({
           {Array.from({ length: r.units }, (_, i) => {
             const u = r.units - i,
               y = 28 + i * U,
-              used = devices.some((d) => u >= d.u && u < d.u + d.h)
+              used = devices.some((d) => !d.outside && u >= d.u && u < d.u + d.h)
             return (
               <g key={i} data-unit={u}>
                 <text
@@ -399,12 +516,16 @@ export function Drawing({
               transform={'translate(' + left(d, back) + ' ' + top(r, d) + ')'}
               className="hardware"
             >
-              <title>{d.name + ' · U' + d.u}</title>
-              <Face d={d} rear={back} lit={lit} focus={found} />
+              <title>{d.name + ' · ' + locationLabel(d)}</title>
+              {d.outside ? (
+                <Desk d={d} lit={lit} found={found} back={back} />
+              ) : (
+                <Face d={d} rear={back} lit={lit} focus={found} />
+              )}
               <rect
                 className="outline"
-                width={d.w}
-                height={d.h * 50}
+                width={d.outside ? footprint(d).w : d.w}
+                height={d.outside ? footprint(d).h : d.h * 50}
                 rx="2"
                 stroke={sel.id === d.id ? '#4696ff' : 'transparent'}
                 strokeWidth="3"
@@ -457,9 +578,11 @@ export function Drawing({
               <text x="13" y="39" fontSize="12" fill="#637289">
                 {(d.kind === 'vm'
                   ? 'VM / ' + nodes.find((h) => h.id === d.meta.host)?.name.slice(0, 14)
-                  : 'U' + d.u) +
+                  : locationLabel(d)) +
                   '   ·   ' +
-                  (d.meta.ip || d.brand || d.ports.length + (d.ports.length === 1 ? ' porta' : ' portas'))}
+                  (d.meta.extension
+                    ? 'Ramal ' + d.meta.extension
+                    : d.meta.ip || d.brand || d.ports.length + (d.ports.length === 1 ? ' porta' : ' portas'))}
               </text>
               {d.ports.map((p, i) => (
                 <Jack
@@ -584,7 +707,7 @@ export function Drawing({
         })}
       {devices.flatMap((d) =>
         d.ports.map((p, i) => {
-          if (!logical && p.rear !== back) return null
+          if (!logical && !d.outside && p.rear !== back) return null
           const k = endpoint(d, i),
             pt = pos(k)
           const movingEnd = editable && visible && lit[k]
@@ -663,8 +786,8 @@ export function Drawing({
         <rect
           x={left(ghost, back)}
           y={top(r, ghost)}
-          width={ghost.w}
-          height={ghost.h * U}
+          width={ghost.outside ? footprint(ghost).w : ghost.w}
+          height={ghost.outside ? footprint(ghost).h : ghost.h * U}
           fill={valid ? '#168aff55' : '#ff282866'}
           stroke={valid ? '#68d8ff' : '#ff7878'}
           strokeWidth="3"

@@ -1,7 +1,7 @@
 import { Administration } from './admin'
 import React, { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Drawing, layout, top, type Selection, type Replug } from './drawing'
+import { Drawing, layout, top, left as deviceLeft, type Selection, type Replug } from './drawing'
 import { Icon, Button as B, Brand, Start, api, useProject, type ProjectData } from './ui'
 import { Inspector, rackSel } from './inspector'
 import { Dialogs } from './dialogs'
@@ -19,6 +19,11 @@ import {
   groups,
   canPlace,
   vacancy,
+  portable,
+  footprint,
+  nextOutside,
+  rackHeight,
+  locationLabel,
   resolve,
   connectionError,
   newLink,
@@ -48,13 +53,19 @@ function Library({
 }) {
   const [q, set] = useState(''),
     [closed, fold] = useState(['Rede e internet', 'Servidores e vídeo', 'Energia', 'Pontos de rede'])
+  const normalize = (v: string) =>
+    v
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+  const query = normalize(q).trim()
   const list = Object.entries({ ...(s.custom.length ? { Personalizados: s.custom } : {}), ...groups })
     .map(
       ([k, items]) =>
         [
           k,
           items.filter((a) =>
-            (a.name + ' ' + a.brand + ' ' + a.model).toLowerCase().includes(q.toLowerCase()),
+            normalize([a.name, a.brand, a.model, ...a.ports.map((p) => p.kind)].join(' ')).includes(query),
           ),
         ] as const,
     )
@@ -92,7 +103,12 @@ function Library({
                     className="part"
                     draggable={write && a.kind !== 'vm'}
                     key={i}
-                    title={a.name + ' · Arraste para o rack ou clique para inserir'}
+                    title={
+                      a.name +
+                      (portable(a)
+                        ? ' · Clique para deixar fora do rack ou arraste até a posição desejada'
+                        : ' · Arraste para o rack ou clique para inserir')
+                    }
                     disabled={!write}
                     onDragEnd={() => {
                       draggedTemplate = undefined
@@ -113,7 +129,7 @@ function Library({
                       <Thumbnail t={a} />
                     )}
                     <span>{a.name}</span>
-                    <small>{a.kind === 'vm' ? 'Virtual' : a.h + 'U'}</small>
+                    <small>{a.kind === 'vm' ? 'Virtual' : portable(a) ? 'Externo' : a.h + 'U'}</small>
                   </button>
                 ))}
             </div>
@@ -217,7 +233,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     if (v.kind === 'port') {
       const a = resolve(s, v.id)
       device = a.d
-      if (!logical && a.p) flip(a.p.rear)
+      if (!logical && a.p && !a.d.outside) flip(a.p.rear)
     }
     if (v.kind === 'device') device = s.devices.find((a) => a.id === v.id)
     if (v.kind === 'link') {
@@ -233,7 +249,10 @@ function Editor({ initial }: { initial: ProjectData }) {
         const a = resolve(s, l.a),
           b = resolve(s, l.b)
         device = a.d.rack === r.id ? a.d : b.d.rack === r.id ? b.d : a.d
-        if (!logical && a.p.rear === b.p.rear) flip(a.p.rear)
+        if (!logical) {
+          if (a.d.outside && !b.d.outside) flip(b.p.rear)
+          else if (!a.d.outside && (b.d.outside || a.p.rear === b.p.rear)) flip(a.p.rear)
+        }
         show(true)
       }
     }
@@ -268,10 +287,21 @@ function Editor({ initial }: { initial: ProjectData }) {
       choose(rackSel)
     if (source && !resolve(s, source).p) pending('')
   }, [s])
-  function fit(t: Device, pt: XY, offset = { x: t.w / 2, y: t.h * 25 }) {
+  const beyondFrame = (pt: XY) => pt.x < 24 || pt.x > 626 || pt.y < 4 || pt.y > rackHeight(r) - 4
+  function fit(t: Device, pt: XY, offset = { x: t.w / 2, y: t.h * 25 }): Device {
+    if (portable(t) && beyondFrame(pt)) {
+      const { w, h } = footprint(t)
+      let x = Math.round(pt.x - offset.x),
+        y = Math.round(pt.y - offset.y)
+      if (pt.x < 24) x = Math.min(x, -w - 22)
+      else if (pt.x > 626) x = Math.max(x, 672)
+      else if (pt.y < 4) y = Math.min(y, -h - 22)
+      else y = Math.max(y, rackHeight(r) + 22)
+      return { ...t, outside: { x, y } }
+    }
     const x = clamp(Math.round((pt.x - 55 - offset.x) / 3) * 3, 0, W - t.w)
     const u = clamp(r.units - t.h + 1 - Math.round((pt.y - 28 - offset.y) / 50), 1, r.units - t.h + 1)
-    return { ...t, u, x: back ? W - t.w - x : x }
+    return { ...t, outside: undefined, u, x: back ? W - t.w - x : x }
   }
   useEffect(() => {
     const end = () => preview(undefined)
@@ -284,15 +314,21 @@ function Editor({ initial }: { initial: ProjectData }) {
       return
     }
     const item = instantiate(t, r.id, 1)
-    const d = pt && !logical ? fit(item, pt) : vacancy(s, item)
+    const d =
+      pt && !logical
+        ? fit(item, pt)
+        : portable(item)
+          ? { ...item, outside: nextOutside(s, item) }
+          : vacancy(s, item)
     if (!d || !canPlace(s, d)) {
       notify('Sem espaço livre para essa posição e tamanho')
       return
     }
-    if (change('Instalar ' + t.name + ' em U' + d.u, (x) => x.devices.push(d))) {
+    if (change('Instalar ' + t.name + ' · ' + locationLabel(d), (x) => x.devices.push(d))) {
       select({ kind: 'device', id: d.id }, false)
       panel('')
       if (!d.ports.length) flow(false)
+      if (d.outside && !logical) reset()
     }
   }
   function point(e: { clientX: number; clientY: number }) {
@@ -331,7 +367,7 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.mode = 'port'
         g.key = key
         const origin = resolve(s, key)
-        if (visible && origin.d.rack === r.id && (logical || origin.p.rear === back))
+        if (visible && origin.d.rack === r.id && (logical || origin.d.outside || origin.p.rear === back))
           g.cable = cableAt(s, key)
         choose({ kind: 'port', id: key })
       } else if (wire) {
@@ -352,7 +388,7 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.device = device
         const pos = logical
           ? geo.positions.get(device.id)!
-          : { x: 55 + (back ? W - device.x - device.w : device.x), y: top(r, device) }
+          : { x: deviceLeft(device, back), y: top(r, device) }
         g.offset = { x: pt.x - pos.x, y: pt.y - pos.y }
         choose({ kind: 'device', id: device.id })
       } else {
@@ -367,13 +403,24 @@ function Editor({ initial }: { initial: ProjectData }) {
     if (g.mode === 'wire') {
       const l = x.links.find((l) => l.id === g.key)!
       const points = freeRoute(l, g.view!)
-      const bounded = (p: XY) => ({ x: clamp(p.x, 8, geo.width - 8), y: clamp(p.y, 8, geo.height - 8) })
+      const bounded = (p: XY) => ({
+        x: clamp(p.x, geo.minX + 8, geo.minX + geo.width - 8),
+        y: clamp(p.y, geo.minY + 8, geo.minY + geo.height - 8),
+      })
       if (g.moveAll && points.length) {
         // A translação é limitada como conjunto para preservar a forma do cabo.
         const xs = points.map((p) => p.x),
           ys = points.map((p) => p.y)
-        const dx = clamp(pt.x - g.pt.x, 8 - Math.min(...xs), geo.width - 8 - Math.max(...xs))
-        const dy = clamp(pt.y - g.pt.y, 8 - Math.min(...ys), geo.height - 8 - Math.max(...ys))
+        const dx = clamp(
+          pt.x - g.pt.x,
+          geo.minX + 8 - Math.min(...xs),
+          geo.minX + geo.width - 8 - Math.max(...xs),
+        )
+        const dy = clamp(
+          pt.y - g.pt.y,
+          geo.minY + 8 - Math.min(...ys),
+          geo.minY + geo.height - 8 - Math.max(...ys),
+        )
         points.forEach((p, i) => {
           points[i] = { x: p.x + dx, y: p.y + dy }
         })
@@ -385,13 +432,10 @@ function Editor({ initial }: { initial: ProjectData }) {
       else Object.assign(d, fit(d, pt, g.offset))
     }
   }
-  function outsideRack(pt: XY, e: React.PointerEvent) {
+  function shouldRemove(d: Device, pt: XY, e: React.PointerEvent) {
     const zone = removeZone.current?.getBoundingClientRect()
     return (
-      pt.x < 24 ||
-      pt.x > 626 ||
-      pt.y < 4 ||
-      pt.y > geo.height - 4 ||
+      (!portable(d) && beyondFrame(pt)) ||
       !!(
         zone &&
         e.clientX >= zone.left &&
@@ -432,7 +476,7 @@ function Editor({ initial }: { initial: ProjectData }) {
       // Em um terceiro equipamento, use a ponta visível mais próxima do início do gesto.
       const ends = [cable.a, cable.b].filter((k) => {
         const { d, p } = resolve(s, k)
-        return d.rack === r.id && (logical || p.rear === back)
+        return d.rack === r.id && (logical || d.outside || p.rear === back)
       })
       const distance = (k: string) => Math.hypot(geo.pos(k).x - g.pt.x, geo.pos(k).y - g.pt.y)
       from =
@@ -467,7 +511,7 @@ function Editor({ initial }: { initial: ProjectData }) {
       return
     }
     if (g.mode === 'device' && !logical) {
-      const outside = outsideRack(pt, e)
+      const outside = shouldRemove(g.device!, pt, e)
       markRemoval(outside)
       preview(outside ? undefined : fit(g.device!, pt, g.offset))
     } else {
@@ -543,7 +587,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     }
     lastBend.current = null
     if (!write) return
-    if (g.device && !logical && outsideRack(pt, e)) return dropOutside(g.device)
+    if (g.device && !logical && shouldRemove(g.device, pt, e)) return dropOutside(g.device)
     change(g.device ? 'Mover ' + g.device.name : 'Roteamento manual', (x) => reshape(x, g, pt))
   }
   function zoomBy(n: number) {
@@ -786,7 +830,11 @@ function Editor({ initial }: { initial: ProjectData }) {
             {removing !== null && (
               <div className="removeZone" ref={removeZone} role="status">
                 <Icon name="Trash2" size={18} />
-                {removing ? 'Solte para remover' : 'Arraste para fora do rack ou solte aqui'}
+                {removing
+                  ? 'Solte para remover'
+                  : dragging.current?.device && portable(dragging.current.device)
+                    ? 'Solte aqui para excluir'
+                    : 'Arraste para fora do rack ou solte aqui'}
               </div>
             )}
             <div className="floater tools">

@@ -20,6 +20,7 @@ import {
   routePoints,
   routeView,
   vacancy,
+  nextOutside,
   library,
 } from '../src/model.ts'
 test('Foto de referência com 16U, cabos ilustrativos e persistência sem perdas', () => {
@@ -109,7 +110,7 @@ test('Uma ligação entre racks continua vinculada após mover equipamento', () 
 test('VM exige host, não ocupa U e protege o host contra exclusão acidental', () => {
   const s = sample()
   const host = instantiate(
-    library.find((a) => a.name === 'Computador'),
+    library.find((a) => a.name === 'Mini PC'),
     'principal',
     10,
   )
@@ -186,4 +187,58 @@ test('Destino ocupado, incompatível, inexistente ou no equipamento oposto mant�
     assert.throws(() => moveCableEnd(s, link.id, link.a, to))
     assert.deepEqual(link, original)
   }
+})
+test('Estação externa funciona em rack cheio e mantém host, portas e vínculos', () => {
+  const s = sample()
+  const pc = instantiate(
+    library.find((t) => t.name === 'Computador'),
+    'principal',
+    1,
+  )
+  const full = instantiate(make('Fechado', 'blank', 0, '', '', 16), 'principal', 1)
+  s.devices = [full]
+  s.links = []
+  assert.equal(vacancy(s, pc), undefined)
+  pc.outside = nextOutside(s, pc)
+  const vm = guest(pc, 'Contabilidade', 1)
+  s.devices.push(pc, vm)
+  s.links.push(newLink(s, endpoint(vm, 0), endpoint(pc, 0)))
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(s))), s)
+  assert.equal(canPlace(s, { ...pc, outside: { x: 100, y: 20 } }), false)
+  assert.equal(canPlace(s, { ...pc, id: 'duplicado' }), false)
+  assert.equal(canPlace(s, { ...full, outside: { x: -900, y: 20 } }), false)
+  assert.ok(canPlace(s, { ...pc, outside: { x: -300, y: 10 } }))
+  s.devices.shift()
+  Object.assign(pc, vacancy(s, { ...pc, outside: undefined }))
+  assert.equal(validate(s).devices[0].outside, undefined)
+  assert.equal(cableAt(s, endpoint(pc, 0)).a, endpoint(vm, 0))
+})
+test('Telefone IP rastreia o computador até a LAN e telefone fixo exige linha analógica', () => {
+  const s = sample()
+  const add = (name) => {
+    const d = instantiate(
+      library.find((t) => t.name === name),
+      'principal',
+      1,
+    )
+    d.outside = nextOutside(s, d)
+    s.devices.push(d)
+    return d
+  }
+  const fixed = add('Telefone fixo'),
+    ip = add('Telefone IP'),
+    pc = add('Computador')
+  const modem = s.devices.find((d) => d.kind === 'tower'),
+    sw = s.devices[0]
+  assert.match(connectionError(s, endpoint(fixed, 0), endpoint(ip, 0)), /incompatíveis/)
+  assert.equal(connectionError(s, endpoint(fixed, 0), endpoint(modem, 4)), '')
+  modem.ports[4].kind = 'Telefone'
+  s.links.push(
+    newLink(s, endpoint(fixed, 0), endpoint(modem, 4)),
+    newLink(s, endpoint(ip, 0), endpoint(sw, 2)),
+    newLink(s, endpoint(ip, 1), endpoint(pc, 0)),
+  )
+  const path = trace(validate(s), endpoint(pc, 0))
+  assert.ok(path.found.has(endpoint(sw, 2)))
+  assert.ok(!path.found.has(endpoint(fixed, 0)))
 })

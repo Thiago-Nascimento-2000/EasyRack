@@ -92,7 +92,17 @@ export function Jack({
         strokeWidth=".8"
         rx=".9"
       />
-      {round ? (
+      {p.kind === 'RJ11' || p.kind === 'Telefone' ? (
+        <g>
+          <path fill="#0b111b" d="M-5 -5H5V2H2V5H-2V2H-5Z" />
+          <path d="M-2.4 -4v3m1.6 -3v3m1.6 -3v3m1.6 -3v3" stroke="#e9bb66" />
+        </g>
+      ) : p.kind === 'USB' || p.kind === 'HDMI' ? (
+        <g>
+          <path fill="#0b111b" d={p.kind === 'USB' ? 'M-7 -4H7V4H-7Z' : 'M-7 -4H7V1L4 4H-4L-7 1Z'} />
+          <path d="M-5 0H5" stroke={p.kind === 'USB' ? '#3184d9' : '#b7ac88'} strokeWidth="2" />
+        </g>
+      ) : round ? (
         <>
           <circle r="6.8" fill="#1d222b" />
           <circle r="3.6" fill="url(#screw)" />
@@ -143,6 +153,117 @@ export function Jack({
     </g>
   )
 }
+function DeskPhone({ ip, rear, color }: { ip: boolean; rear: boolean; color: string }) {
+  const ink = ip ? '#edf1f6' : '#252b31'
+  return (
+    <g fontFamily="Arial" fontWeight="bold" fill={ink}>
+      <rect x="1" y="2" width="126" height="96" rx="9" fill={color} stroke="#161c26" strokeWidth="2" />
+      <rect x="2" y="3" width="124" height="94" rx="8" fill="url(#metal)" />
+      {rear ? (
+        <>
+          <rect x="15" y="12" width="98" height="17" fill="url(#vent)" />
+          <rect x="23" y="38" width="82" height="43" rx="5" fill="#191e25" stroke="#646a71" />
+          {ip ? <path d="M64 42V76" stroke="#404756" /> : null}
+          {(ip ? ['LAN', 'PC'] : ['RJ11']).map((label, i) => (
+            <text key={i} x={ip ? 45 + 38 * i : 64} y="52" fill="#f0f5fb" fontSize="9" textAnchor="middle">
+              {label}
+            </text>
+          ))}
+          {[11, 117].map((x) => (
+            <g key={x}>
+              <Screw x={x} y={11} r={3} />
+              <Screw x={x} y={89} r={3} />
+            </g>
+          ))}
+        </>
+      ) : (
+        <>
+          <rect x="7" y="7" width="34" height="87" rx="11" fill="#0006" />
+          <path
+            d="M16 6H31Q40 6 39 17L36 32Q31 50 36 68L39 82Q40 93 30 93H16Q6 93 7 81L10 68Q15 50 10 32L7 18Q6 6 16 6Z"
+            fill={ip ? 'url(#rubber)' : 'url(#gatewayFace)'}
+            stroke="#151a2280"
+            strokeWidth="1.6"
+          />
+          <path d="M14 11Q9 11 13 24L16 38Q18 51 15 63" fill="none" stroke="#ffffff52" strokeWidth="2" />
+          {ip ? (
+            <>
+              <rect x="47" y="7" width="71" height="32" rx="3" fill="#10151b" stroke="#79858f" />
+              <rect x="51" y="10" width="63" height="25" rx="1" fill="#2862a0" />
+              <path d="M51 26L82 18L114 28V35H51Z" fill="#4496c7" />
+              <text x="56" y="24" fontSize="11">
+                VoIP
+              </text>
+              <path d="M55 30h14m4 0h14m4 0h14" stroke="#c1ecff" strokeWidth="2" />
+              <circle cx="108" cy="15" r="2" fill="#8ef6a3" />
+            </>
+          ) : (
+            <>
+              <rect x="48" y="10" width="68" height="16" fill="#fafaf3" stroke="#7c8387" />
+              <path d="M53 16H111M53 21H111" stroke="#bec6d0" />
+              {range(4).map((i) => (
+                <rect key={i} x={49 + i * 17} y="31" width="14" height="6" rx="1.5" fill="#858a92" />
+              ))}
+            </>
+          )}
+          {Array.from('123456789*0#', (digit, i) => (
+            <g
+              key={i}
+              transform={'translate(' + (48 + (i % 3) * 16) + ' ' + (43 + Math.floor(i / 3) * 12) + ')'}
+            >
+              <rect width="14" height="10" rx="2" fill={ip ? '#1b2028' : '#f2f3f5'} stroke="#1117" />
+              <text x="7" y="8" textAnchor="middle" fontSize="8.5">
+                {digit}
+              </text>
+            </g>
+          ))}
+          <circle cx="108" cy="54" r="11" fill="url(#screw)" stroke="#32383d" />
+          <circle cx="108" cy="54" r="6" fill={color} />
+          <rect x="98" y="69" width="20" height="8" rx="3" fill="#247d66" />
+          <rect x="98" y="81" width="20" height="8" rx="3" fill="#ba4747" />
+        </>
+      )}
+    </g>
+  )
+}
+function Workstation({ rear }: { rear: boolean }) {
+  return (
+    <g>
+      <rect x="78" y="98" width="26" height="48" fill="url(#rail)" />
+      <rect x="39" y="142" width="104" height="6" rx="3" fill="url(#rubber)" />
+      <rect x="1" y="9" width="181" height="111" rx="4" fill="#171b22" stroke="#535a64" strokeWidth="2" />
+      <rect
+        x="189"
+        y="3"
+        width="46"
+        height="145"
+        rx="4"
+        fill="url(#frame)"
+        stroke="#0c111a"
+        strokeWidth="2"
+      />
+      {rear ? (
+        <>
+          <rect x="9" y="20" width="166" height="17" fill="url(#vent)" />
+          <rect x="60" y="41" width="62" height="58" rx="4" fill="url(#rubber)" />
+          <rect x="193" y="9" width="38" height="28" fill="url(#mesh)" />
+          <rect x="195" y="40" width="34" height="94" rx="2" fill="#656c74" />
+        </>
+      ) : (
+        <>
+          <rect x="6" y="14" width="171" height="96" fill="#132e65" />
+          <path d="M6 90Q62 5 177 46V110H6Z" fill="#1756ab" />
+          <path d="M6 110Q42 40 177 70V110Z" fill="#2e8bdb" />
+          <path d="M54 110Q94 82 177 74V110Z" fill="#4ebfdb" />
+          <circle cx="170" cy="115" r="1.6" fill="#68ddff" />
+          <circle cx="212" cy="21" r="7" stroke="#77c8ff" strokeWidth="2" fill="#15232f" />
+          <path d="M199 42H225M199 50H225" stroke="#11151c" strokeWidth="5" />
+          <rect x="194" y="61" width="36" height="80" fill="url(#mesh)" />
+        </>
+      )}
+    </g>
+  )
+}
 export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
   const { w, kind: k, brand, model, name, color } = t,
     h = t.h * U,
@@ -153,6 +274,19 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
     patch = k === 'patch',
     classic = w === W
   const typeface = { fontFamily: 'Arial, sans-serif', fontWeight: 700 }
+  if (k === 'voip' || k === 'phone') return <DeskPhone ip={k === 'voip'} rear={rear} color={color} />
+  if (k === 'pc' && !rear && h === 50 && 'id' in t && !(t as Device).compact)
+    return (
+      <g transform={'translate(' + (w - 75) / 2 + ' 1) scale(.315)'}>
+        <Workstation rear={false} />
+      </g>
+    )
+  if (k === 'pc' && h === 150 && w === 236)
+    return (
+      <g transform={rear ? 'translate(236 0) scale(-1 1)' : undefined}>
+        <Workstation rear={rear} />
+      </g>
+    )
   if (k === 'guide')
     return (
       <g>
@@ -339,6 +473,18 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
           </text>
         </>
       )}
+      {!rear && k === 'pc' && (
+        <>
+          <rect x="5" y="5" width={w - 10} height={h - 10} rx="4" fill="url(#rubber)" />
+          <rect x="11" y="9" width="56" height="32" fill="url(#vent)" />
+          <rect x="77" y="21" width="15" height="7" fill="#111827" stroke="#94a3b8" />
+          <rect x="99" y="21" width="15" height="7" fill="#111827" stroke="#94a3b8" />
+          <path d="M79 24h11m11 0h11" stroke="#2485e2" strokeWidth="2" />
+          <circle cx="130" cy="25" r="4" fill="#0b1019" stroke="#abb3bc" />
+          <circle cx="162" cy="25" r="10" fill="#12171e" stroke="#89d1ff" strokeWidth="1.6" />
+          <path d="M162 19v6m-3 -4a5 5 0 1 0 6 0" stroke="#98d9ff" fill="none" />
+        </>
+      )}
       {!rear && k === 'kvm' && (
         <>
           <text x="28" y="30" fontSize="16" fill="#e1e6f1">
@@ -355,7 +501,7 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
           <Diodes x={412} y={25} n={4} />
         </>
       )}
-      {!rear && ['modem', 'dvr', 'ups', 'pc'].includes(k) && (
+      {!rear && ['modem', 'dvr', 'ups'].includes(k) && (
         <>
           <rect x="4" y={h - 15} width={w - 8} height="12" fill="url(#mesh)" />
           <text x={w - 20} y="22" textAnchor="end" fontSize="14" fill={ink}>

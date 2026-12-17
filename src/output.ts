@@ -69,6 +69,7 @@ export function workbook(s: State) {
         'MAC',
         'Observações',
         'Host da VM',
+        'Ramal',
       ],
     ],
     Portas: [
@@ -121,8 +122,8 @@ export function workbook(s: State) {
       p.room,
       r.name,
       r.label || '',
-      d.kind === 'vm' ? 'Virtual' : String(d.u),
-      d.kind === 'vm' ? '0' : String(d.h),
+      d.outside ? 'Fora do rack' : d.kind === 'vm' ? 'Virtual' : String(d.u),
+      d.outside || d.kind === 'vm' ? '0' : String(d.h),
       d.name,
       d.brand,
       d.model,
@@ -133,6 +134,7 @@ export function workbook(s: State) {
       m.mac,
       m.notes,
       s.devices.find((h) => h.id === m.host)?.name || '',
+      m.extension,
     ])
     d.ports.forEach((a, i) => {
       const k = endpoint(d, i),
@@ -297,16 +299,16 @@ export async function diagram(el: SVGSVGElement, name: string, format: string, d
   const svg = el.cloneNode(true) as SVGSVGElement
   svg.removeAttribute('style')
   svg.querySelectorAll('[data-bend],.hit').forEach((el) => el.remove())
-  let { width, height } = el.viewBox.baseVal
+  let { x, y, width, height } = el.viewBox.baseVal
   const footer = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-  footer.setAttribute('y', String(height + 20))
-  footer.setAttribute('x', '20')
+  footer.setAttribute('y', String(y + height + 20))
+  footer.setAttribute('x', String(x + 20))
   footer.setAttribute('fill', '#64748b')
   footer.setAttribute('font-size', '13')
   footer.textContent = name + (demo ? '   •   Demonstração com conexões ilustrativas' : '')
   svg.append(footer)
   height += 36
-  svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
+  svg.setAttribute('viewBox', [x, y, width, height].join(' '))
   svg.setAttribute('width', String(width))
   svg.setAttribute('height', String(height))
   const text = new XMLSerializer().serializeToString(svg)

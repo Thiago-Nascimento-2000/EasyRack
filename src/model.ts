@@ -26,6 +26,8 @@ const device = template.extend({
   u: z.int().min(1),
   x: coord,
   node: point.optional(),
+  outside: point.optional(),
+  compact: z.boolean().optional(),
   meta: props,
 })
 const rack = z.object({
@@ -73,7 +75,7 @@ export type Rack = z.infer<typeof rack>
 export type Link = z.infer<typeof link>
 export type Place = z.infer<typeof place>
 export type Category = z.infer<typeof category>
-export const types = ['RJ45', 'SFP', 'SFP+', 'SC', 'LC', 'BNC', 'USB', 'HDMI', 'Energia', 'Telefone']
+export const types = ['RJ45', 'SFP', 'SFP+', 'SC', 'LC', 'BNC', 'USB', 'HDMI', 'Energia', 'RJ11', 'Telefone']
 export const guides = ['guide', 'vertical']
 export function makePort(n: number, x: number, y: number, kind = 'RJ45', rear = false): Port {
   return { kind, label: String(n + 1).padStart(2, '0'), x, y, rear, meta: {} }
@@ -102,6 +104,35 @@ export function make(
   if (patch) ports.push(...ports.map((p) => ({ ...structuredClone(p), rear: true })))
   return { name, kind, brand, model, h, w, color, ports }
 }
+function desktop(monitor: boolean): Template {
+  const pc = monitor
+    ? make('Computador', 'pc', 0, '', 'Desktop PC com monitor', 3, 236, '#30343b')
+    : make('Mini PC', 'pc', 0, '', 'Mini PC', 1, 190, '#333842')
+  pc.ports = ['RJ45', 'HDMI', 'USB'].map((kind, i) => ({
+    ...makePort(i, monitor ? 25 : 135 - i * 40, monitor ? 56 + i * 29 : 25, kind, true),
+    label: i ? kind : 'LAN',
+  }))
+  return pc
+}
+function phone(ip: boolean): Template {
+  const t = make(
+    ip ? 'Telefone IP' : 'Telefone fixo',
+    ip ? 'voip' : 'phone',
+    0,
+    '',
+    ip ? 'VoIP' : 'Analógico',
+    2,
+    128,
+    ip ? '#303741' : '#c4c9cd',
+  )
+  t.ports = ip
+    ? [
+        { ...makePort(0, 83, 66, 'RJ45', true), label: 'LAN' },
+        { ...makePort(1, 45, 66, 'RJ45', true), label: 'PC' },
+      ]
+    : [{ ...makePort(0, 64, 66, 'RJ11', true), label: 'Linha' }]
+  return t
+}
 export const groups: Record<string, Template[]> = {
   Switches: [8, 16, 24, 48]
     .map((n) => make('Switch ' + n + ' portas', 'switch', n, 'TP-Link', 'Gigabit'))
@@ -109,6 +140,7 @@ export const groups: Record<string, Template[]> = {
       make('Switch PoE 24P', 'switch', 24, 'Intelbras', 'PoE+', 1, W, '#dce1e2'),
       make('Switch gerenciável', 'switch', 24, 'UniFi', 'Managed', 1, W, '#cbd0d8'),
     ),
+  'Computadores e telefonia': [desktop(true), phone(false), phone(true), desktop(false)],
   'Patch panels': ['CAT5e', 'CAT6', 'CAT6A'].map((t) =>
     make('Patch panel ' + t, 'patch', 24, 'Intelbras', t),
   ),
@@ -141,7 +173,7 @@ export const groups: Record<string, Template[]> = {
   ],
   'Pontos de rede': [
     make('Tomada de rede', 'outlet', 1, '', '', 1, 55, '#e5e8ed'),
-    make('Computador', 'pc', 3, '', 'Desktop', 1, 190, '#333842', 'RJ45', true),
+    make('Tomada telefônica', 'outlet', 1, '', 'Analógica', 1, 55, '#e5e8ed', 'RJ11'),
   ],
   'Virtualização e KVM': [
     make('Host KVM', 'server', 4, '', 'KVM', 2, W, '#484f59', 'RJ45', true),
@@ -154,9 +186,8 @@ groups['Rede e internet'][6].ports[0].kind = 'SC'
 groups['Rede e internet'][0].ports[4].label = 'WAN'
 groups['Servidores e vídeo'][2].ports[8].kind = 'RJ45'
 groups['Pontos de rede'][0].ports.push(makePort(0, 27, 25, 'RJ45', true))
-const computer = groups['Pontos de rede'][1]
-computer.ports[1].kind = 'HDMI'
-computer.ports[2].kind = 'USB'
+groups['Pontos de rede'][1].ports.push(makePort(0, 27, 25, 'RJ11', true))
+groups['Rede e internet'][4].ports.push({ ...makePort(4, 39, 170, 'RJ11', true), label: 'TEL' })
 const kvm = groups['Virtualização e KVM'][1]
 kvm.ports.forEach((p, i) => {
   p.kind = i === 0 ? 'RJ45' : i % 2 ? 'HDMI' : 'USB'
@@ -180,7 +211,10 @@ export function guest(host: Device, name: string, nics: number) {
 }
 export const library = Object.values(groups).flat()
 export function instantiate(t: Template, rack: string, u: number, x = 0): Device {
-  return { ...structuredClone(t), id: id(), rack, u, x, meta: {} }
+  const device: Device = { ...structuredClone(t), id: id(), rack, u, x, meta: {} }
+  if (t.kind === 'voip') device.meta.uplink = '0'
+  if (t.kind === 'pc' && t.model === 'Mini PC') device.compact = true
+  return device
 }
 export const endpoint = (d: Device, i: number) => d.id + ':' + i
 export function resolve(s: State, k: string) {
@@ -200,7 +234,47 @@ export function locationOf(s: State, k: string) {
   return rackTitle(s.racks.find((r) => r.id === d.rack)!) + ' / ' + describe(s, k)
 }
 export const virtualLink = (s: State, l: Link) => [l.a, l.b].some((k) => resolve(s, k).d.kind === 'vm')
+export const portable = (d: Template) => ['pc', 'phone', 'voip'].includes(d.kind)
+export const locationLabel = (d: Device) => (d.outside ? 'Fora do rack' : d.kind === 'vm' ? 'VM' : 'U' + d.u)
+export const rackHeight = (r: Rack) => r.units * U + 56
+// A estação externa exibe também o monitor dos desktops cadastrados antes desta versão.
+export function footprint(d: Device) {
+  const full = d.kind === 'pc' && !d.compact
+  return { w: full ? 236 : d.w, h: (full ? 150 : d.h * U) + 64 }
+}
+export function nextOutside(s: State, d: Device) {
+  const { w, h } = footprint(d)
+  const occupied = s.devices.filter((a) => a.id !== d.id && a.rack === d.rack && a.outside)
+  const limit = Math.max(550, rackHeight(s.racks.find((r) => r.id === d.rack)!))
+  for (let column = 700; column <= 9800; column += 300) {
+    const x = column + (236 - w) / 2
+    const taken = occupied
+      .filter((a) => a.outside!.x + footprint(a).w + 20 > x && a.outside!.x < x + w + 20)
+      .sort((a, b) => a.outside!.y - b.outside!.y)
+    let y = 36
+    for (const a of taken) {
+      if (y + h + 52 <= a.outside!.y) break
+      y = Math.max(y, a.outside!.y + footprint(a).h + 56)
+    }
+    if (y + h <= limit + 120) return { x, y }
+  }
+  throw Error('Sem espaço externo livre')
+}
 export function canPlace(s: State, d: Device) {
+  if (d.outside) {
+    const r = s.racks.find((r) => r.id === d.rack)
+    if (!r || !portable(d)) return false
+    const { x, y } = d.outside,
+      { w, h } = footprint(d)
+    if (x < 650 && x + w > 0 && y < rackHeight(r) && y + h > 0) return false
+    return !s.devices.some((a) => {
+      if (!a.outside || a.id === d.id || a.rack !== d.rack) return false
+      const size = footprint(a)
+      return (
+        a.outside.x < x + w && a.outside.x + size.w > x && a.outside.y < y + h && a.outside.y + size.h > y
+      )
+    })
+  }
   if (d.kind === 'vm')
     return s.devices.some((h) => h.id === d.meta.host && h.rack === d.rack && hostKinds.includes(h.kind))
   const r = s.racks.find((r) => r.id === d.rack)
@@ -212,6 +286,7 @@ export function canPlace(s: State, d: Device) {
     d.x + d.w <= W &&
     !s.devices.some(
       (a) =>
+        !a.outside &&
         a.kind !== 'vm' &&
         a.rack === d.rack &&
         a.id !== d.id &&
@@ -233,7 +308,9 @@ export function connectionError(s: State, a: string, b: string, ignore = '') {
     B = resolve(s, b)
   if (!A.p || !B.p || endpoint(A.d, A.i) !== a || endpoint(B.d, B.i) !== b) return 'Porta inexistente'
   if (A.d === B.d) return 'Escolha outro equipamento'
-  if (A.p.kind !== B.p.kind) return 'Portas incompatíveis · ' + A.p.kind + ' e ' + B.p.kind
+  // O tipo Telefone dos projetos antigos representa a linha analógica.
+  const connector = (p: Port) => (p.kind === 'Telefone' ? 'RJ11' : p.kind)
+  if (connector(A.p) !== connector(B.p)) return 'Portas incompatíveis · ' + A.p.kind + ' e ' + B.p.kind
   if (s.links.some((l) => l.id !== ignore && [l.a, l.b].some((k) => k === a || k === b)))
     return 'Porta já conectada'
   return ''

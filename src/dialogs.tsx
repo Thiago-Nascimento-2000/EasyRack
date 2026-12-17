@@ -17,6 +17,7 @@ import {
   W,
   U,
   types,
+  locationLabel,
   makePort,
   make,
   describe,
@@ -160,7 +161,7 @@ export function Dialogs(pr: Props) {
           >
             <Field
               label="Host físico"
-              options={hosts.map((h) => [h.id, h.name + ' · U' + h.u])}
+              options={hosts.map((h) => [h.id, h.name + ' · ' + locationLabel(h)])}
               value={host}
               onSave={setHost}
             />
@@ -487,13 +488,23 @@ export function Dialogs(pr: Props) {
                   <Thumbnail t={a} />
                   <div className="grow">
                     <b>{a.name}</b>
-                    <small>{[a.brand, a.model, a.meta.asset, a.meta.ip].filter(Boolean).join(' · ')}</small>
+                    <small>
+                      {[
+                        a.brand,
+                        a.model,
+                        a.meta.asset,
+                        a.meta.ip,
+                        a.meta.extension && 'Ramal ' + a.meta.extension,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
                   </div>
                   <small>
                     {rackTitle(s.racks.find((v) => v.id === a.rack)!)} ·{' '}
                     {a.kind === 'vm'
                       ? 'VM em ' + s.devices.find((h) => h.id === a.meta.host)?.name
-                      : 'U' + a.u}
+                      : locationLabel(a)}
                   </small>
                   <Icon name="ChevronRight" />
                 </button>
@@ -616,9 +627,7 @@ export function Dialogs(pr: Props) {
                   : sel.kind === 'port'
                     ? r.name + ' · ' + resolve(s, sel.id).p.kind
                     : d
-                      ? [r.name, d.kind === 'vm' ? 'VM' : 'U' + d.u, d.meta.asset, d.meta.serial]
-                          .filter(Boolean)
-                          .join(' · ')
+                      ? [r.name, locationLabel(d), d.meta.asset, d.meta.serial].filter(Boolean).join(' · ')
                       : [r.label, r.units + 'U', selectedPlace.sector, selectedPlace.room]
                           .filter(Boolean)
                           .filter((v, i, list) => list.indexOf(v) === i)
