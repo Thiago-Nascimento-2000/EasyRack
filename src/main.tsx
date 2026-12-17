@@ -21,6 +21,9 @@ import {
   instantiate,
   cableAt,
   removeDevice,
+  routeView,
+  freeRoute,
+  type RouteView,
   W,
   U,
 } from './model.ts'
@@ -122,6 +125,10 @@ function Library({
   )
 }
 type Drag = {
+  pointer: number
+  view?: RouteView
+  span?: number
+  moveAll?: boolean
   start: XY
   pt: XY
   mode: string
@@ -166,6 +173,9 @@ function Editor({ initial }: { initial: ProjectData }) {
   const [left, toggleLeft] = useState(true),
     [right, toggleRight] = useState(true),
     [expanded, expand] = useState(false)
+  const [removing, markRemoval] = useState<boolean | null>(null)
+  const removeZone = useRef<HTMLDivElement>(null)
+  const lastBend = useRef<{ key: string; index: number; time: number } | null>(null)
   const [ghost, preview] = useState<Device>(),
     [drag, line] = useState<{ start: XY; end: XY }>(),
     [transient, motion] = useState<State>()
@@ -194,6 +204,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     reset()
     pending('')
     panel('')
+    mode('select')
   }
   const select = (v: Selection, inspect = true) => {
     let device: Device | undefined
@@ -295,14 +306,20 @@ function Editor({ initial }: { initial: ProjectData }) {
   const data = (el: Element | null, k: string) =>
     el?.closest('[data-' + k + ']')?.getAttribute('data-' + k) || ''
   function down(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 && e.button !== 1) return
+    if (dragging.current || (e.button !== 0 && e.button !== 1)) return
     const el = e.target as Element
     if (el.closest('button,.floater')) return
     const pt = point(e),
       key = data(el, 'port'),
       wire = data(el, 'link'),
       device = s.devices.find((d) => d.id === data(el, 'device'))
-    const g: Drag = { pt, start: { x: e.clientX, y: e.clientY }, mode: 'pan', offset: pan }
+    const g: Drag = {
+      pointer: e.pointerId,
+      pt,
+      start: { x: e.clientX, y: e.clientY },
+      mode: 'pan',
+      offset: pan,
+    }
     if (tool !== 'pan' && e.button === 0) {
       if (key) {
         g.mode = 'port'
@@ -313,8 +330,13 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.mode = 'wire'
         g.key = wire
         g.bend = bend ? +bend : undefined
+        g.span = Number(data(el, 'span'))
+        g.view = routeView(s, r, s.links.find((l) => l.id === wire)!, logical, back)
+        g.moveAll = e.shiftKey
+        pending('')
         choose({ kind: 'link', id: wire })
       } else if (device) {
+        pending('')
         g.mode = 'device'
         g.device = device
         const pos = logical
@@ -333,34 +355,56 @@ function Editor({ initial }: { initial: ProjectData }) {
   function reshape(x: State, g: Drag, pt: XY) {
     if (g.mode === 'wire') {
       const l = x.links.find((l) => l.id === g.key)!
-      if (g.bend !== undefined) l.points[g.bend] = pt
-      else {
-        const controls = [geo.pos(l.a), ...l.points, geo.pos(l.b)]
-        let best = Infinity,
-          idx = 0
-        for (let i = 1; i < controls.length; i++) {
-          const a = controls[i - 1],
-            b = controls[i],
-            v =
-              Math.hypot(g.pt.x - a.x, g.pt.y - a.y) +
-              Math.hypot(g.pt.x - b.x, g.pt.y - b.y) -
-              Math.hypot(a.x - b.x, a.y - b.y)
-          if (v < best) {
-            best = v
-            idx = i - 1
-          }
-        }
-        l.points.splice(idx, 0, pt)
-      }
+      const points = freeRoute(l, g.view!)
+      const bounded = (p: XY) => ({ x: clamp(p.x, 8, geo.width - 8), y: clamp(p.y, 8, geo.height - 8) })
+      if (g.moveAll && points.length) {
+        // A translação é limitada como conjunto para preservar a forma do cabo.
+        const xs = points.map((p) => p.x),
+          ys = points.map((p) => p.y)
+        const dx = clamp(pt.x - g.pt.x, 8 - Math.min(...xs), geo.width - 8 - Math.max(...xs))
+        const dy = clamp(pt.y - g.pt.y, 8 - Math.min(...ys), geo.height - 8 - Math.max(...ys))
+        points.forEach((p, i) => {
+          points[i] = { x: p.x + dx, y: p.y + dy }
+        })
+      } else if (g.bend !== undefined) points[g.bend] = bounded(pt)
+      else points.splice(g.span!, 0, bounded(pt))
     } else if (g.device) {
       const d = x.devices.find((a) => a.id === g.device!.id)!
       if (logical) d.node = { x: clamp(pt.x - g.offset!.x, 0, 9000), y: clamp(pt.y - g.offset!.y, 0, 9000) }
       else Object.assign(d, fit(d, pt, g.offset))
     }
   }
+  function outsideRack(pt: XY, e: React.PointerEvent) {
+    const zone = removeZone.current?.getBoundingClientRect()
+    return (
+      pt.x < 24 ||
+      pt.x > 626 ||
+      pt.y < 4 ||
+      pt.y > geo.height - 4 ||
+      !!(
+        zone &&
+        e.clientX >= zone.left &&
+        e.clientX <= zone.right &&
+        e.clientY >= zone.top &&
+        e.clientY <= zone.bottom
+      )
+    )
+  }
+  function dropOutside(device: Device) {
+    const count = s.links.filter((l) => [l.a, l.b].some((k) => resolve(s, k).d.id === device.id)).length
+    if (
+      count &&
+      !confirm('Remover ' + device.name + ' e desconectar ' + count + (count === 1 ? ' cabo?' : ' cabos?'))
+    )
+      return
+    if (change('Remover ' + device.name + ' do rack', (x) => removeDevice(x, device.id))) {
+      choose(rackSel)
+      notify(device.name + ' removido. Use Desfazer para restaurar.')
+    }
+  }
   function moving(e: React.PointerEvent<HTMLDivElement>) {
     const g = dragging.current
-    if (!g) return
+    if (!g || g.pointer !== e.pointerId) return
     const dx = e.clientX - g.start.x,
       dy = e.clientY - g.start.y,
       pt = point(e)
@@ -372,22 +416,29 @@ function Editor({ initial }: { initial: ProjectData }) {
       if (!cableAt(s, g.key!)) line({ start: geo.pos(g.key!), end: pt })
       return
     }
-    if (g.mode === 'device' && !logical) preview(fit(g.device!, pt, g.offset))
-    else if (!(logical && g.mode === 'wire')) {
-      const copy = structuredClone(s)
+    if (g.mode === 'device' && !logical) {
+      const outside = outsideRack(pt, e)
+      markRemoval(outside)
+      preview(outside ? undefined : fit(g.device!, pt, g.offset))
+    } else {
+      // Durante o movimento, copie apenas a peça ou o cabo em edição.
+      const copy = g.device
+        ? { ...s, devices: s.devices.map((d) => (d.id === g.device!.id ? { ...d } : d)) }
+        : { ...s, links: s.links.map((l) => (l.id === g.key ? structuredClone(l) : l)) }
       reshape(copy, g, pt)
       motion(copy)
     }
   }
   function cancel() {
     dragging.current = null
+    markRemoval(null)
     preview(undefined)
     line(undefined)
     motion(undefined)
   }
   function up(e: React.PointerEvent<HTMLDivElement>) {
     const g = dragging.current
-    if (!g) return
+    if (!g || g.pointer !== e.pointerId) return
     cancel()
     const pt = point(e)
     if (g.mode === 'pan') return
@@ -407,10 +458,23 @@ function Editor({ initial }: { initial: ProjectData }) {
       return
     }
     if (!g.moved) {
+      if (g.bend !== undefined && write) {
+        // A captura de ponteiro redireciona o dblclick para a prancheta no navegador.
+        const prev = lastBend.current
+        if (prev?.key === g.key && prev?.index === g.bend && e.timeStamp - prev.time < 420) {
+          lastBend.current = null
+          change('Remover ponto do cabo', (x) =>
+            freeRoute(x.links.find((l) => l.id === g.key)!, g.view!).splice(g.bend!, 1),
+          )
+        } else lastBend.current = { key: g.key!, index: g.bend, time: e.timeStamp }
+        return
+      }
       select(g.device ? { kind: 'device', id: g.device.id } : { kind: 'link', id: g.key! })
       return
     }
-    if (!write || (logical && g.mode === 'wire')) return
+    lastBend.current = null
+    if (!write) return
+    if (g.device && !logical && outsideRack(pt, e)) return dropOutside(g.device)
     change(g.device ? 'Mover ' + g.device.name : 'Roteamento manual', (x) => reshape(x, g, pt))
   }
   function zoomBy(n: number) {
@@ -438,6 +502,10 @@ function Editor({ initial }: { initial: ProjectData }) {
       if (modal || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName)) return
       const k = e.key.toLowerCase(),
         ctrl = e.ctrlKey || e.metaKey
+      if (dragging.current && k !== 'escape') {
+        if (ctrl && ['k', 'z', 'y'].includes(k)) e.preventDefault()
+        return
+      }
       if (ctrl && ['k', 'z', 'y'].includes(k)) {
         e.preventDefault()
         if (k === 'k') open('search')
@@ -478,12 +546,12 @@ function Editor({ initial }: { initial: ProjectData }) {
     const el = surface.current!,
       wheel = (e: WheelEvent) => {
         e.preventDefault()
-        zoomBy(e.deltaY > 0 ? -0.1 : 0.1)
+        if (!dragging.current) zoomBy(e.deltaY > 0 ? -0.1 : 0.1)
       }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [])
-  const props = { s, r, sel, select, change, write, open }
+  const props = { s, r, sel, select, change, write, open, logical, back }
   const toggle = (side: string) => {
     if (innerWidth < 1001) panel(mobile === side ? '' : side)
     else if (side === 'left') toggleLeft(!left)
@@ -511,9 +579,17 @@ function Editor({ initial }: { initial: ProjectData }) {
           <Icon name="FolderOpen" />
           <span>{place.unit}</span>
           <Icon name="ChevronRight" size={14} />
-          <b>{r.name}</b>
+          <b>
+            {r.name}
+            {r.label && <small>{r.label}</small>}
+          </b>
           <Icon name="ChevronDown" size={15} />
         </button>
+        {write && (
+          <B className="addRack" icon="Plus" label="Novo rack" onClick={() => open('new')}>
+            <span>Novo rack</span>
+          </B>
+        )}
         <div className={'saved ' + (unsaved ? 'danger' : '')}>
           <Icon name={unsaved ? 'CloudOff' : 'CloudCheck'} />
           {write ? status : 'Leitura'}
@@ -599,17 +675,14 @@ function Editor({ initial }: { initial: ProjectData }) {
             />
           </header>
           <div
-            className={'board ' + tool}
+            className={'board ' + tool + (removing === null ? '' : removing ? ' removing' : ' placing')}
             ref={surface}
             onPointerDown={down}
             onPointerUp={up}
             onPointerCancel={cancel}
             onPointerMove={moving}
-            onDoubleClick={(e) => {
-              const key = data(e.target as Element, 'bend'),
-                link = data(e.target as Element, 'link')
-              if (key)
-                change('Remover ponto', (s) => s.links.find((l) => l.id === link)!.points.splice(+key, 1))
+            onLostPointerCapture={(e) => {
+              if (dragging.current?.pointer === e.pointerId) cancel()
             }}
             onDragOver={(e) => {
               e.preventDefault()
@@ -639,6 +712,12 @@ function Editor({ initial }: { initial: ProjectData }) {
                 pan,
               }}
             />
+            {removing !== null && (
+              <div className="removeZone" ref={removeZone} role="status">
+                <Icon name="Trash2" size={18} />
+                {removing ? 'Solte para remover' : 'Arraste para fora do rack ou solte aqui'}
+              </div>
+            )}
             <div className="floater tools">
               {['select', 'pan', 'cable'].map((v, i) => (
                 <B
@@ -684,7 +763,10 @@ function Editor({ initial }: { initial: ProjectData }) {
               label="Tela cheia"
               onClick={full}
             />
-            {(source || tool === 'cable') && (
+            {removing === null && write && visible && sel.kind === 'link' && tool === 'select' && (
+              <div className="hint wireHint">Puxe o cabo para criar curvas · Shift move todos os pontos</div>
+            )}
+            {removing === null && (source || tool === 'cable') && (
               <div className="hint">
                 {source ? 'Clique na porta de destino' : 'Arraste entre portas ou clique nas duas pontas'}
               </div>
@@ -713,7 +795,14 @@ function Editor({ initial }: { initial: ProjectData }) {
             choose({ kind: 'device', id: key })
             toggleRight(true)
           }}
-          jump={jump}
+          jump={(id) => {
+            if (modal === 'new') {
+              flow(false)
+              flip(false)
+              show(true)
+            }
+            jump(id)
+          }}
           svg={svg.current}
           notify={notify}
           view={modal}

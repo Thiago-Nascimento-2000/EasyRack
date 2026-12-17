@@ -56,6 +56,7 @@ export function workbook(s: State) {
         'Setor',
         'Ambiente',
         'Rack',
+        'Etiqueta do rack',
         'U inicial',
         'Altura',
         'Nome',
@@ -103,6 +104,11 @@ export function workbook(s: State) {
       ],
     ],
     Manutenções: [['Equipamento', 'Data', 'Serviço']],
+    Racks: [['Rack', 'Etiqueta', 'Altura (U)', 'Empresa', 'Unidade', 'Setor', 'Ambiente']],
+  }
+  for (const r of s.racks) {
+    const p = s.places.find((v) => v.id === r.place)!
+    tables.Racks.push([r.name, r.label || '', String(r.units), p.company, p.unit, p.sector, p.room])
   }
   for (const d of s.devices) {
     const r = s.racks.find((v) => v.id === d.rack)!,
@@ -114,6 +120,7 @@ export function workbook(s: State) {
       p.sector,
       p.room,
       r.name,
+      r.label || '',
       d.kind === 'vm' ? 'Virtual' : String(d.u),
       d.kind === 'vm' ? '0' : String(d.h),
       d.name,
@@ -289,6 +296,7 @@ function pdf(c: HTMLCanvasElement) {
 export async function diagram(el: SVGSVGElement, name: string, format: string, demo: boolean) {
   const svg = el.cloneNode(true) as SVGSVGElement
   svg.removeAttribute('style')
+  svg.querySelectorAll('[data-bend],.hit').forEach((el) => el.remove())
   let { width, height } = el.viewBox.baseVal
   const footer = document.createElementNS('http://www.w3.org/2000/svg', 'text')
   footer.setAttribute('y', String(height + 20))

@@ -5,6 +5,9 @@ import {
   type XY,
   type Link,
   virtualLink,
+  routeView,
+  routePoints,
+  rackTitle,
   resolve,
   endpoint,
   trace,
@@ -85,15 +88,14 @@ export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
     height: logical ? Math.max(440, bottom) : r.units * U + 56,
   }
 }
-export function curve(list: XY[]) {
-  // Spline cúbica interpolada pelos pontos de passagem.
-  let path = 'M' + list[0].x + ' ' + list[0].y
-  for (let i = 1; i < list.length; i++) {
-    const a = list[i - 1],
-      b = list[i],
-      p = list[i - 2] || a,
-      q = list[i + 1] || b
-    path +=
+// A área de interação usa exatamente os mesmos segmentos de Bézier do desenho.
+// Assim curvas dobradas e cruzamentos mantêm a ordem dos pontos ao puxar um trecho.
+function segments(list: XY[]) {
+  return list.slice(1).map((b, i) => {
+    const a = list[i],
+      p = list[i - 1] || a,
+      q = list[i + 2] || b
+    const cubic =
       ' C' +
       [
         a.x + (b.x - p.x) / 6,
@@ -103,8 +105,19 @@ export function curve(list: XY[]) {
         b.x,
         b.y,
       ].join(' ')
-  }
-  return path
+    return { start: 'M' + a.x + ' ' + a.y, cubic }
+  })
+}
+export function curve(list: XY[]) {
+  return (
+    'M' +
+    list[0].x +
+    ' ' +
+    list[0].y +
+    segments(list)
+      .map((v) => v.cubic)
+      .join('')
+  )
 }
 export function route(
   s: State,
@@ -119,13 +132,14 @@ export function route(
     b = pos(l.b),
     dx = b.x - a.x,
     dy = b.y - a.y
+  const points = routePoints(l, routeView(s, r, l, logical, back))
+  if (points) return curve([a, ...points, b])
   if (logical) {
     const mid = (a.y + b.y) / 2
     if (Math.abs(dy) < 100)
       return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + 125, b.x, b.y + 125, b.x, b.y].join(' ')
     return 'M' + a.x + ' ' + a.y + ' C' + [a.x, mid, b.x, mid, b.x, b.y].join(' ')
   }
-  if (l.points.length) return curve([a, ...l.points, b])
   const offset = ((resolve(s, l.a).i % 6) - 2.5) * 3
   const manual = l.via.map((v) => devices.find((d) => d.id === v)).filter((d): d is Device => !!d)
   if (manual.length)
@@ -246,7 +260,12 @@ export function Drawing({
   for (const c of s.links)
     if (logical || !virtualLink(s, c))
       lit[c.a] = lit[c.b] = c.tint || s.categories.find((a) => a.id === c.category)!.color
-  const ordered = cables.sort((a, b) => Number(wires.has(a.id)) - Number(wires.has(b.id)))
+  const priority = (l: Link) => (l === selected ? 2 : Number(wires.has(l.id)))
+  const ordered = cables.sort((a, b) => priority(a) - priority(b))
+  const handles =
+    selected && cables.includes(selected)
+      ? routePoints(selected, routeView(s, r, selected, logical, back))
+      : undefined
   return (
     <svg
       id="diagram"
@@ -272,6 +291,23 @@ export function Drawing({
           {[28, height - 28].map((y) => (
             <rect key={y} x="26" y={y === 28 ? 5 : y} width="598" rx="4" height="22" fill="url(#frame)" />
           ))}
+          {r.label && (
+            <g className="rackPlate" pointerEvents="none">
+              <rect x="94" y="6" width="462" height="20" rx="3" fill="#edf2f7" stroke="#acb9ca" />
+              <text
+                x="325"
+                y="21"
+                textAnchor="middle"
+                fontWeight="bold"
+                fontSize="16"
+                fill="#132237"
+                textLength={r.label.length > 42 ? 435 : undefined}
+                lengthAdjust="spacingAndGlyphs"
+              >
+                {r.label}
+              </text>
+            </g>
+          )}
           {[29, 595].map((x) => (
             <rect key={x} x={x} y="24" width="26" height={height - 48} fill="url(#rail)" />
           ))}
@@ -446,11 +482,11 @@ export function Drawing({
             w = (logical ? 3 : l.width) + (focus ? 1 : 0)
           const path = route(s, r, l, back, logical, geo)
           const remote = [l.a, l.b].find((k) => resolve(s, k).d.rack !== r.id)
-          const rackName = remote ? s.racks.find((a) => a.id === resolve(s, remote).d.rack)?.name : ''
-          const center =
-            l.points.length && !logical
-              ? l.points[Math.floor(l.points.length / 2)]
-              : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+          const rackName = remote ? rackTitle(s.racks.find((a) => a.id === resolve(s, remote).d.rack)!) : ''
+          const points = routePoints(l, routeView(s, r, l, logical, back))
+          const center = points?.length
+            ? points[Math.floor(points.length / 2)]
+            : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
           const labelWidth = Math.max(54, Math.min(160, l.tag.length * 7 + 14))
           return (
             <g
@@ -479,7 +515,27 @@ export function Drawing({
                 strokeWidth={w * 0.24}
                 transform="translate(-.6 -.9)"
               />
-              <path className="hit" d={path} stroke="transparent" strokeWidth={Math.max(9, w)} />
+              {points?.length ? (
+                segments([a, ...points, b]).map(({ start, cubic }, i) => (
+                  <path
+                    key={i}
+                    data-span={i}
+                    className="hit"
+                    d={start + cubic}
+                    stroke="transparent"
+                    strokeWidth={Math.max(14, w + 5)}
+                    strokeDasharray="none"
+                  />
+                ))
+              ) : (
+                <path
+                  className="hit"
+                  d={path}
+                  stroke="transparent"
+                  strokeWidth={Math.max(14, w + 5)}
+                  strokeDasharray="none"
+                />
+              )}
               {[a, b].map((p, i) => (
                 <g key={i} data-port={i ? l.b : l.a}>
                   <circle cx={p.x} cy={p.y} r={5.4} fill={color} stroke="#c8e2f8" strokeWidth="1.2" />
@@ -516,20 +572,6 @@ export function Drawing({
                   </text>
                 </g>
               )}
-              {sel.id === l.id &&
-                !logical &&
-                l.points.map((p, i) => (
-                  <circle
-                    key={i}
-                    data-bend={i}
-                    cx={p.x}
-                    cy={p.y}
-                    r="6"
-                    fill="#fff"
-                    stroke="#1677ee"
-                    strokeWidth="2"
-                  />
-                ))}
             </g>
           )
         })}
@@ -575,6 +617,15 @@ export function Drawing({
           )
         }),
       )}
+      {visible &&
+        handles?.map((p, i) => (
+          <g key={i} data-link={selected!.id} data-bend={i} transform={'translate(' + p.x + ' ' + p.y + ')'}>
+            <title>Arraste para mover · Duplo clique para remover</title>
+            <circle r="11" fill="transparent" />
+            <circle r="6.5" fill="#fff" stroke="#1861dd" strokeWidth="2.5" />
+            <circle r="2" fill="#1861dd" />
+          </g>
+        ))}
       {ghost && (
         <rect
           x={left(ghost, back)}

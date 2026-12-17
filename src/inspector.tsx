@@ -17,11 +17,18 @@ import {
   trace,
   guides,
   removeDevice,
+  freeRoute,
+  resetRoute,
+  routeView,
+  routePoints,
+  rackTitle,
   connectionError,
   newLink,
 } from './model.ts'
 import { Thumbnail } from './hardware'
 export type InspectorProps = {
+  logical: boolean
+  back: boolean
   s: State
   r: Rack
   sel: Selection
@@ -91,7 +98,9 @@ export function Inspector(props: InspectorProps) {
               </div>
               <dl>
                 {[
+                  ...(r.label ? [['Etiqueta', r.label]] : []),
                   ['Unidade', place.unit],
+                  ['Setor', place.sector],
                   ['Ambiente', place.room],
                   ['Equipamentos', String(dev.length)],
                   ['Conexões', String(links.length)],
@@ -102,6 +111,16 @@ export function Inspector(props: InspectorProps) {
                   </div>
                 ))}
               </dl>
+              <div className="row">
+                {write && (
+                  <B
+                    icon="Tag"
+                    text={r.label ? 'Editar etiqueta' : 'Etiquetar rack'}
+                    onClick={() => open('rack')}
+                  />
+                )}
+                <B icon="QrCode" label="Imprimir etiqueta do rack" onClick={() => open('label')} />
+              </div>
             </section>
             <section>
               <div className="line">
@@ -368,7 +387,10 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
       <Field
         label="Rack de destino"
         value={rack}
-        options={s.racks.map((a) => [a.id, s.places.find((p) => p.id === a.place)?.unit + ' / ' + a.name])}
+        options={s.racks.map((a) => [
+          a.id,
+          s.places.find((p) => p.id === a.place)?.unit + ' / ' + rackTitle(a),
+        ])}
         onSave={(v) => {
           setRack(v)
           setDevice('')
@@ -421,7 +443,20 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
     </fieldset>
   )
 }
-function LinkFields({ s, r, wire: c, change, select, write, open, sel }: InspectorProps & { wire: Link }) {
+function LinkFields({
+  s,
+  r,
+  logical,
+  back,
+  wire: c,
+  change,
+  select,
+  write,
+  open,
+  sel,
+}: InspectorProps & { wire: Link }) {
+  const view = routeView(s, r, c, logical, back)
+  const points = routePoints(c, view)
   const edit = (fn: (l: Link) => void) =>
     change('Cabo ' + c.tag, (x) => fn(x.links.find((l) => l.id === c.id)!))
   return (
@@ -493,33 +528,54 @@ function LinkFields({ s, r, wire: c, change, select, write, open, sel }: Inspect
           <input type="checkbox" checked={c.demo} onChange={() => edit((l) => (l.demo = !l.demo))} />
           Ilustrativa
         </label>
-        <h4>Roteamento</h4>
-        <small>Arraste o cabo na vista física para criar pontos de passagem.</small>
-        {s.devices
-          .filter((d) => d.rack === r.id && guides.includes(d.kind))
-          .map((d) => (
-            <label className="inline" key={d.id}>
-              <input
-                type="checkbox"
-                checked={c.via.includes(d.id)}
-                onChange={() =>
-                  edit((l) => {
-                    l.points = []
-                    l.via = l.via.includes(d.id) ? l.via.filter((k) => k !== d.id) : [...l.via, d.id]
-                  })
-                }
-              />
-              {d.name}
-            </label>
-          ))}
+        <h4>Roteamento · {logical ? 'Topologia' : back ? 'Traseira' : 'Frente'}</h4>
+        <small>
+          Arraste qualquer trecho para criar uma curva. Mova os pontos com o mouse ou dê dois cliques para
+          apagar um ponto.
+        </small>
+        <B
+          icon="Route"
+          text={points?.length ? 'Limpar curvas (' + points.length + ')' : 'Traçado livre'}
+          disabled={!!points && !points.length}
+          onClick={() => {
+            edit((l) => {
+              freeRoute(l, view).length = 0
+            })
+            select({ kind: 'link', id: c.id })
+          }}
+        />
+        {points && <small>Traçado livre ativo. Shift + arrastar move todos os pontos desta vista.</small>}
+        {!logical &&
+          s.devices
+            .filter((d) => d.rack === r.id && guides.includes(d.kind))
+            .map((d) => (
+              <label className="inline" key={d.id}>
+                <input
+                  type="checkbox"
+                  checked={!points && c.via.includes(d.id)}
+                  onChange={() =>
+                    edit((l) => {
+                      resetRoute(l, view)
+                      l.via =
+                        !points && l.via.includes(d.id)
+                          ? l.via.filter((k) => k !== d.id)
+                          : [...(points ? l.via.filter((k) => k !== d.id) : l.via), d.id]
+                    })
+                  }
+                />
+                {d.name}
+              </label>
+            ))}
         <B
           icon="Route"
           text="Rota automática"
           onClick={() =>
             edit((l) => {
-              l.via = []
-              l.points = []
-              l.group = ''
+              resetRoute(l, view)
+              if (!logical) {
+                l.via = l.via.filter((k) => !s.devices.some((d) => d.id === k && d.rack === r.id))
+                l.group = ''
+              }
             })
           }
         />

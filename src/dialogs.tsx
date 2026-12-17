@@ -7,6 +7,8 @@ import {
   type Port,
   type State,
   type Place,
+  type Rack,
+  rackTitle,
   type Device,
   guest,
   hostKinds,
@@ -64,7 +66,9 @@ const norm = (s: string) =>
     .replace(/[\u0300-\u036f]/g, '')
 export function Dialogs(pr: Props) {
   const { view, close, open, s, r, select, sel, change, write, user, notify, jump } = pr
-  const [mode, param] = view.split(':')
+  const [baseMode, param] = view.split(':')
+  const [addingPlace, setAddingPlace] = useState(false)
+  const mode = addingPlace ? 'place' : baseMode
   const [q, query] = useState(''),
     [error, err] = useState('')
   const d = s.devices.find((a) => a.id === sel.id),
@@ -77,14 +81,15 @@ export function Dialogs(pr: Props) {
         : d || r
   const hosts = s.devices.filter((a) => a.rack === r.id && hostKinds.includes(a.kind))
   const [host, setHost] = useState(param || hosts[0]?.id || '')
-  const [rack, setRack] = useState(
-    mode === 'new'
+  const [rack, setRack] = useState<Rack>(
+    baseMode === 'new'
       ? { id: id(), name: '', units: 12, place: param || r.place }
       : { ...r, place: param || r.place },
   )
   const [site, setSite] = useState<Place>(
     s.places.find((p) => p.id === param) || { id: id(), company: '', unit: '', sector: '', room: '' },
   )
+  const selectedPlace = s.places.find((p) => p.id === rack.place)!
   const [cats, setCats] = useState(s.categories)
   const run = async (fn: () => Promise<void>) => {
     try {
@@ -95,8 +100,18 @@ export function Dialogs(pr: Props) {
     }
   }
   const matches = (...v: unknown[]) => norm(JSON.stringify(v)).includes(norm(q))
+  const matchingRacks = s.racks.filter((a) =>
+    matches(
+      a.name,
+      a.label,
+      s.places.find((p) => p.id === a.place),
+    ),
+  )
   const devs = s.devices.filter((a) =>
-    matches(mode === 'search' ? { ...a, ports: undefined } : a, s.racks.find((b) => b.id === a.rack)?.name),
+    matches(
+      mode === 'search' ? { ...a, ports: undefined } : a,
+      rackTitle(s.racks.find((b) => b.id === a.rack)!),
+    ),
   )
   const wires = s.links.filter(
     (l) =>
@@ -191,32 +206,58 @@ export function Dialogs(pr: Props) {
               />
             )}
           </div>
-          {s.places.map((p) => (
-            <section key={p.id}>
-              <div className="line">
-                <b>{[p.company, p.unit, p.sector, p.room].join(' / ')}</b>
-                {write && <B icon="Pencil" label="Editar ambiente" onClick={() => open('place:' + p.id)} />}
-              </div>
-              {mode === 'racks' &&
-                s.racks
-                  .filter((a) => a.place === p.id)
-                  .map((a) => (
-                    <button
-                      key={a.id}
-                      className="item"
-                      onClick={() => {
-                        jump(a.id)
-                        close()
-                      }}
-                    >
-                      <Icon name="Server" />
-                      {a.name}
-                      <small>{a.units}U</small>
-                      {r.id === a.id && <Icon name="Check" />}
-                    </button>
-                  ))}
-            </section>
-          ))}
+          {mode === 'racks' && (
+            <input
+              type="search"
+              placeholder="Buscar rack, etiqueta ou setor"
+              aria-label="Buscar rack"
+              value={q}
+              onChange={(e) => query(e.target.value)}
+            />
+          )}
+          {mode === 'racks' && !matchingRacks.length && <small>Nenhum rack encontrado.</small>}
+          {s.places
+            .filter((p) => mode === 'sites' || matchingRacks.some((a) => a.place === p.id))
+            .map((p) => (
+              <section key={p.id}>
+                <div className="line">
+                  <b>{[p.company, p.unit, p.sector, p.room].join(' / ')}</b>
+                  {write && <B icon="Pencil" label="Editar ambiente" onClick={() => open('place:' + p.id)} />}
+                </div>
+                {mode === 'racks' &&
+                  matchingRacks
+                    .filter((a) => a.place === p.id)
+                    .map((a) => (
+                      <div className="rackRow" key={a.id}>
+                        <button
+                          className="item"
+                          onClick={() => {
+                            jump(a.id)
+                            close()
+                          }}
+                        >
+                          <Icon name="Server" />
+                          <div className="grow">
+                            <b>{a.name}</b>
+                            {a.label && <small>{a.label}</small>}
+                          </div>
+                          <small>{a.units}U</small>
+                          {r.id === a.id && <Icon name="Check" />}
+                        </button>
+                        {write && (
+                          <B
+                            icon="Pencil"
+                            label={'Editar rack ' + a.name}
+                            onClick={() => {
+                              jump(a.id)
+                              open('rack')
+                            }}
+                          />
+                        )}
+                      </div>
+                    ))}
+              </section>
+            ))}
         </>
       )}
       {(mode === 'rack' || mode === 'new') && (
@@ -229,6 +270,23 @@ export function Dialogs(pr: Props) {
               onChange={(e) => setRack({ ...rack, name: e.target.value })}
             />
           </label>
+          <label>
+            Etiqueta do rack
+            <input
+              placeholder="Ex. Financeiro · 2º andar"
+              maxLength={60}
+              value={rack.label || ''}
+              onChange={(e) => setRack({ ...rack, label: e.target.value })}
+            />
+          </label>
+          <div className="rackSuggestions">
+            <small>Usar</small>
+            {Array.from(new Set([selectedPlace.sector, selectedPlace.room]))
+              .filter(Boolean)
+              .map((value) => (
+                <B key={value} text={value} onClick={() => setRack({ ...rack, label: value.slice(0, 60) })} />
+              ))}
+          </div>
           <label>
             Altura em unidades (U)
             <input
@@ -255,7 +313,7 @@ export function Dialogs(pr: Props) {
             value={rack.place}
             onSave={(place) => setRack({ ...rack, place })}
           />
-          <B text="Novo ambiente" icon="Plus" onClick={() => open('place::' + mode)} />
+          <B text="Novo ambiente" icon="Plus" onClick={() => setAddingPlace(true)} />
           <div className="line">
             {mode === 'rack' && (
               <B
@@ -286,9 +344,10 @@ export function Dialogs(pr: Props) {
               disabled={!rack.name.trim() || rack.units < 1 || rack.units > 100}
               onClick={() => {
                 if (
-                  change((mode === 'new' ? 'Criar ' : 'Atualizar ') + rack.name, (x) => {
-                    if (mode === 'new') x.racks.push(rack)
-                    else Object.assign(x.racks.find((v) => v.id === r.id)!, rack)
+                  change((mode === 'new' ? 'Criar ' : 'Atualizar ') + rackTitle(rack), (x) => {
+                    const saved = { ...rack, name: rack.name.trim(), label: rack.label?.trim() }
+                    if (mode === 'new') x.racks.push(saved)
+                    else Object.assign(x.racks.find((v) => v.id === r.id)!, saved)
                   })
                 ) {
                   jump(rack.id)
@@ -313,6 +372,7 @@ export function Dialogs(pr: Props) {
             </label>
           ))}
           <div className="line">
+            {addingPlace && <B text="Voltar ao rack" onClick={() => setAddingPlace(false)} />}
             {param && (
               <B
                 text="Excluir"
@@ -334,8 +394,13 @@ export function Dialogs(pr: Props) {
                     'Salvar ambiente ' + site.room,
                     (x) => (x.places = [...x.places.filter((a) => a.id !== site.id), site]),
                   )
-                )
-                  open(view.split(':')[2] ? view.split(':')[2] + ':' + site.id : 'sites')
+                ) {
+                  if (addingPlace) {
+                    setRack({ ...rack, place: site.id })
+                    setAddingPlace(false)
+                    setSite({ id: id(), company: '', unit: '', sector: '', room: '' })
+                  } else open('sites')
+                }
               }}
             />
           </div>
@@ -389,7 +454,7 @@ export function Dialogs(pr: Props) {
           <div className="row">
             <input
               autoFocus
-              placeholder="Buscar por equipamento, IP, porta, cabo…"
+              placeholder="Buscar rack, etiqueta, equipamento, IP, porta, cabo…"
               value={q}
               onChange={(e) => query(e.target.value)}
             />
@@ -397,6 +462,25 @@ export function Dialogs(pr: Props) {
           </div>
           {['search', 'inventory'].includes(mode) && (
             <>
+              {mode === 'search' && matchingRacks.length > 0 && (
+                <>
+                  <h4>Racks · {matchingRacks.length}</h4>
+                  {matchingRacks.map((a) => (
+                    <button
+                      key={a.id}
+                      className="item"
+                      onClick={() => {
+                        jump(a.id)
+                        close()
+                      }}
+                    >
+                      <Icon name="Server" />
+                      {rackTitle(a)}
+                      <small>{a.units}U</small>
+                    </button>
+                  ))}
+                </>
+              )}
               <h4>Equipamentos · {devs.length}</h4>
               {devs.map((a) => (
                 <button className="item" key={a.id} onClick={() => next('device', a.id)}>
@@ -406,7 +490,7 @@ export function Dialogs(pr: Props) {
                     <small>{[a.brand, a.model, a.meta.asset, a.meta.ip].filter(Boolean).join(' · ')}</small>
                   </div>
                   <small>
-                    {s.racks.find((v) => v.id === a.rack)?.name} ·{' '}
+                    {rackTitle(s.racks.find((v) => v.id === a.rack)!)} ·{' '}
                     {a.kind === 'vm'
                       ? 'VM em ' + s.devices.find((h) => h.id === a.meta.host)?.name
                       : 'U' + a.u}
@@ -535,7 +619,10 @@ export function Dialogs(pr: Props) {
                       ? [r.name, d.kind === 'vm' ? 'VM' : 'U' + d.u, d.meta.asset, d.meta.serial]
                           .filter(Boolean)
                           .join(' · ')
-                      : r.units + 'U'}
+                      : [r.label, r.units + 'U', selectedPlace.sector, selectedPlace.room]
+                          .filter(Boolean)
+                          .filter((v, i, list) => list.indexOf(v) === i)
+                          .join(' · ')}
               </p>
               <small>{assetUrl(item.id)}</small>
             </div>
@@ -557,7 +644,7 @@ export function Dialogs(pr: Props) {
                   run(() =>
                     diagram(
                       pr.svg!,
-                      r.name,
+                      rackTitle(r),
                       f,
                       s.links.some((l) => l.demo),
                     ),
@@ -616,6 +703,8 @@ export function Dialogs(pr: Props) {
             ['Apagar seleção', 'Delete'],
             ['Zoom', 'Roda do mouse'],
             ['Encaixar equipamento', 'Arraste da biblioteca'],
+            ['Remover equipamento', 'Arraste para fora do rack'],
+            ['Mover curvas juntas', 'Shift + arrastar o cabo'],
             ['Criar conexão', 'Arraste entre portas'],
             ['Rota manual', 'Arraste o cabo'],
             ['Remover ponto de rota', 'Duplo clique no ponto'],

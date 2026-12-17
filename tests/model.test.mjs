@@ -12,6 +12,10 @@ import {
   newLink,
   connectionError,
   removeDevice,
+  freeRoute,
+  resetRoute,
+  routePoints,
+  routeView,
   vacancy,
   library,
 } from '../src/model.ts'
@@ -109,4 +113,37 @@ test('VM exige host, não ocupa U e protege o host contra exclusão acidental', 
   removeDevice(s, vm.id)
   removeDevice(s, host.id)
   assert.equal(validate(s).devices.length, 14)
+})
+
+test('Traçado livre é independente em cada rack e vista e preserva pontos antigos', () => {
+  const s = sample(),
+    l = s.links[0]
+  const rack = s.racks[0],
+    other = { ...rack, id: 'remoto' }
+  s.racks.push(other)
+  s.devices[0].rack = other.id
+  l.points = [{ x: 165, y: 245 }]
+  const front = routeView(s, rack, l, false, false),
+    rear = routeView(s, rack, l, false, true),
+    logic = routeView(s, rack, l, true, false)
+  freeRoute(l, front).push({ x: 22, y: 66 })
+  freeRoute(l, logic).push({ x: 121, y: 75 })
+  freeRoute(l, rear).length = 0
+  const link = validate(JSON.parse(JSON.stringify(s))).links[0]
+  assert.equal(routePoints(link, front).length, 2)
+  assert.deepEqual(routePoints(link, rear), [])
+  assert.deepEqual(routePoints(link, logic), [{ x: 121, y: 75 }])
+  assert.deepEqual(routePoints(link, routeView(s, other, l, false, false)), l.points)
+  resetRoute(link, logic)
+  assert.equal(routePoints(link, logic), undefined)
+  assert.equal(routePoints(link, front).length, 2)
+})
+
+test('A etiqueta é opcional em projetos anteriores e tem limite ao importar', () => {
+  const s = sample()
+  assert.equal(validate(s).racks[0].label, undefined)
+  s.racks[0].label = '  Financeiro · 2º andar  '
+  assert.equal(validate(s).racks[0].label, 'Financeiro · 2º andar')
+  s.racks[0].label = 'x'.repeat(61)
+  assert.throws(() => validate(s))
 })

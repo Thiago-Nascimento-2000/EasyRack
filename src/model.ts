@@ -28,8 +28,17 @@ const device = template.extend({
   node: point.optional(),
   meta: props,
 })
-const rack = z.object({ id: key, name: str.min(1), units: z.int().min(1).max(100), place: key })
+const rack = z.object({
+  id: key,
+  name: str.min(1),
+  label: z.string().trim().max(60).optional(),
+  units: z.int().min(1).max(100),
+  place: key,
+})
 const place = z.object({ id: key, company: str, unit: str, sector: str, room: str })
+// Cada ponta de uma ligação entre racks tem seu próprio desenho, inclusive na topologia.
+const routeViews = z.enum(['front', 'rear', 'logic', 'otherFront', 'otherRear', 'otherLogic'])
+export type RouteView = z.infer<typeof routeViews>
 const link = z.object({
   id: key,
   a: str,
@@ -42,6 +51,7 @@ const link = z.object({
   tint: color.optional(),
   via: z.array(key),
   points: z.array(point).max(100),
+  routes: z.partialRecord(routeViews, z.array(point).max(100)).optional(),
   demo: z.boolean(),
   notes: str,
 })
@@ -184,9 +194,10 @@ export function describe(s: State, k: string) {
   const { d, p } = resolve(s, k)
   return d.name + ' · ' + p.label + (p.rear ? ' (trás)' : '')
 }
+export const rackTitle = (rack: Rack) => [rack.name, rack.label].filter(Boolean).join(' · ')
 export function locationOf(s: State, k: string) {
   const { d } = resolve(s, k)
-  return s.racks.find((r) => r.id === d.rack)!.name + ' / ' + describe(s, k)
+  return rackTitle(s.racks.find((r) => r.id === d.rack)!) + ' / ' + describe(s, k)
 }
 export const virtualLink = (s: State, l: Link) => [l.a, l.b].some((k) => resolve(s, k).d.kind === 'vm')
 export function canPlace(s: State, d: Device) {
@@ -291,6 +302,32 @@ export function trace(s: State, k: string) {
   }
   visit(k)
   return { found, wires }
+}
+export function routeView(s: State, r: Rack, l: Link, logical: boolean, back: boolean): RouteView {
+  const other = resolve(s, l.a).d.rack !== r.id
+  if (logical) return other ? 'otherLogic' : 'logic'
+  if (back) return other ? 'otherRear' : 'rear'
+  return other ? 'otherFront' : 'front'
+}
+
+// Ausência significa automático. Uma lista vazia representa um cabo livre ainda sem curvas.
+export function routePoints(l: Link, view: RouteView) {
+  return (
+    l.routes?.[view] ?? (l.points.length && view !== 'logic' && view !== 'otherLogic' ? l.points : undefined)
+  )
+}
+export function freeRoute(l: Link, view: RouteView) {
+  const points = routePoints(l, view)
+  l.routes ??= {}
+  return (l.routes[view] ??= points ? [...points] : [])
+}
+export function resetRoute(l: Link, view: RouteView) {
+  if (l.points.length && view !== 'logic' && view !== 'otherLogic') {
+    // Antes da separação por vista havia uma rota única. Preserve-a nas outras faces.
+    for (const v of ['front', 'rear', 'otherFront', 'otherRear'] as const) if (v !== view) freeRoute(l, v)
+    l.points = []
+  }
+  if (l.routes) delete l.routes[view]
 }
 export function removeDevice(s: State, k: string) {
   if (s.devices.some((d) => d.kind === 'vm' && d.meta.host === k))

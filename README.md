@@ -78,9 +78,24 @@ Evite `down -v` se precisar preservar o banco. Alterar as senhas no arquivo apó
 
 A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira as pontas no local antes de usar o diagrama em manutenção.
 
+### Como organizar os racks e os cabos
+
+- Use **Novo rack** no topo. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*. Clique no nome do rack para buscar outro, editar a identificação ou trocar de ambiente.
+- Com **Selecionar (V)**, arraste o corpo de um equipamento para fora do rack ou até a área de descarte. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
+- Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dois cliques removem um ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
+
+<details>
+<summary>Ver a lista de racks e o ajuste livre dos cabos</summary>
+
+![Racks identificados por setor e andar](docs/images/racks.png)
+
+![Pontos de ajuste da curva em um rack etiquetado](docs/images/curvas.png)
+
+</details>
+
 ### Como conectar dois racks
 
-1. Abra o nome do rack no topo e crie o segundo gabinete com seus equipamentos.
+1. Clique em **Novo rack** e monte o segundo gabinete com seus equipamentos.
 2. Volte à origem e clique em uma porta livre. Preencha a etiqueta e escolha **Rack de destino**, **Equipamento de destino** e **Porta de destino**.
 3. Clique em **Conectar racks**. Use a seta na borda ou o painel de propriedades para seguir o cabo até a outra ponta.
 
