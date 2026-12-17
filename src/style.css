@@ -1440,3 +1440,9 @@ button.destructive.primary {
 @media(max-width: 420px){
   .mainHead .theme {display:none}
 }
+
+.board:not(.pan) .target.plug { cursor: grab }
+.board:not(.pan) .target.plug:active { cursor: grabbing }
+.board .plugHint {display: block; overflow-wrap: anywhere}
+.plugHint.ready {background:#006743}
+.plugHint.invalid {background:#a32237}

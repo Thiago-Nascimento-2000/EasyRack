@@ -530,8 +530,8 @@ function LinkFields({
         </label>
         <h4>Roteamento · {logical ? 'Topologia' : back ? 'Traseira' : 'Frente'}</h4>
         <small>
-          Arraste qualquer trecho para criar uma curva. Mova os pontos com o mouse ou dê dois cliques para
-          apagar um ponto.
+          Arraste a ponta até outra porta livre. Para ajustar a curva, puxe o meio do cabo. Dê dois cliques
+          para apagar um ponto.
         </small>
         <B
           icon="Route"

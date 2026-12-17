@@ -238,6 +238,16 @@ export function connectionError(s: State, a: string, b: string, ignore = '') {
     return 'Porta já conectada'
   return ''
 }
+// Mantém o próprio cabo e a ordem das pontas, inclusive nos trajetos entre racks.
+export function moveCableEnd(s: State, id: string, from: string, to: string) {
+  const link = s.links.find((l) => l.id === id)
+  if (!link || (link.a !== from && link.b !== from))
+    throw Error('A conexão mudou. Selecione o cabo novamente.')
+  const error = connectionError(s, other(link, from), to, id)
+  if (error) throw Error(error)
+  if (link.a === from) link.a = to
+  else link.b = to
+}
 export function validate(input: unknown) {
   const s = schema.parse(input),
     seen = new Set<string>()

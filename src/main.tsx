@@ -1,13 +1,17 @@
 import { Administration } from './admin'
 import React, { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Drawing, layout, top, type Selection } from './drawing'
+import { Drawing, layout, top, type Selection, type Replug } from './drawing'
 import { Icon, Button as B, Brand, Start, api, useProject, type ProjectData } from './ui'
 import { Inspector, rackSel } from './inspector'
 import { Dialogs } from './dialogs'
 import { Thumbnail } from './hardware'
 import {
   type State,
+  type Link,
+  other,
+  describe,
+  moveCableEnd,
   type Template,
   type XY,
   type Device,
@@ -126,6 +130,7 @@ function Library({
 }
 type Drag = {
   pointer: number
+  cable?: Link
   view?: RouteView
   span?: number
   moveAll?: boolean
@@ -179,6 +184,7 @@ function Editor({ initial }: { initial: ProjectData }) {
   const [ghost, preview] = useState<Device>(),
     [drag, line] = useState<{ start: XY; end: XY }>(),
     [transient, motion] = useState<State>()
+  const [replug, previewPlug] = useState<Replug>()
   const [source, pending] = useState('')
   const svg = useRef<SVGSVGElement>(null),
     surface = useRef<HTMLDivElement>(null),
@@ -324,6 +330,9 @@ function Editor({ initial }: { initial: ProjectData }) {
       if (key) {
         g.mode = 'port'
         g.key = key
+        const origin = resolve(s, key)
+        if (visible && origin.d.rack === r.id && (logical || origin.p.rear === back))
+          g.cable = cableAt(s, key)
         choose({ kind: 'port', id: key })
       } else if (wire) {
         const bend = data(el, 'bend')
@@ -331,7 +340,9 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.key = wire
         g.bend = bend ? +bend : undefined
         g.span = Number(data(el, 'span'))
-        g.view = routeView(s, r, s.links.find((l) => l.id === wire)!, logical, back)
+        const cable = s.links.find((l) => l.id === wire)!
+        g.view = routeView(s, r, cable, logical, back)
+        if (g.bend === undefined && !e.shiftKey) g.cable = cable
         g.moveAll = e.shiftKey
         pending('')
         choose({ kind: 'link', id: wire })
@@ -402,6 +413,36 @@ function Editor({ initial }: { initial: ProjectData }) {
       notify(device.name + ' removido. Use Desfazer para restaurar.')
     }
   }
+  function portUnder(e: React.PointerEvent) {
+    // A captura aponta para a prancheta. Procure a porta física sob as curvas e alças.
+    return (
+      document
+        .elementsFromPoint(e.clientX, e.clientY)
+        .find((el) => svg.current?.contains(el) && el.matches('.target[data-port]'))
+        ?.getAttribute('data-port') || ''
+    )
+  }
+  function plugPreview(g: Drag, target: string, pt: XY): Replug | undefined {
+    const cable = g.cable
+    if (!cable) return
+    let from = g.key!
+    if (g.mode === 'wire') {
+      if (!target) return
+      // Ao puxar o corpo, prefira a ponta do equipamento de destino.
+      // Em um terceiro equipamento, use a ponta visível mais próxima do início do gesto.
+      const ends = [cable.a, cable.b].filter((k) => {
+        const { d, p } = resolve(s, k)
+        return d.rack === r.id && (logical || p.rear === back)
+      })
+      const distance = (k: string) => Math.hypot(geo.pos(k).x - g.pt.x, geo.pos(k).y - g.pt.y)
+      from =
+        ends.find((k) => resolve(s, k).d === resolve(s, target).d) ||
+        ends.sort((a, b) => distance(a) - distance(b))[0]
+      if (!from) return
+    }
+    const error = target && target !== from ? connectionError(s, other(cable, from), target, cable.id) : ''
+    return { from, target, error, end: target ? geo.pos(target) : pt }
+  }
   function moving(e: React.PointerEvent<HTMLDivElement>) {
     const g = dragging.current
     if (!g || g.pointer !== e.pointerId) return
@@ -412,6 +453,15 @@ function Editor({ initial }: { initial: ProjectData }) {
     g.moved = true
     if (g.mode === 'pan') return move({ x: g.offset!.x + dx, y: g.offset!.y + dy })
     if (!write) return
+    if (g.cable) {
+      const plug = plugPreview(g, portUnder(e), pt)
+      previewPlug(plug)
+      if (plug) {
+        motion(undefined)
+        if (source) pending('')
+        return
+      }
+    }
     if (g.mode === 'port') {
       if (!cableAt(s, g.key!)) line({ start: geo.pos(g.key!), end: pt })
       return
@@ -432,6 +482,7 @@ function Editor({ initial }: { initial: ProjectData }) {
   function cancel() {
     dragging.current = null
     markRemoval(null)
+    previewPlug(undefined)
     preview(undefined)
     line(undefined)
     motion(undefined)
@@ -442,9 +493,27 @@ function Editor({ initial }: { initial: ProjectData }) {
     cancel()
     const pt = point(e)
     if (g.mode === 'pan') return
+    if (g.moved && !write) return
+    const target = g.moved && (g.cable || g.mode === 'port') ? portUnder(e) : ''
+    if (g.moved && g.cable) {
+      const drop = plugPreview(g, target, pt)
+      if (drop) {
+        if (!target || drop.from === target) return
+        if (drop.error) return notify(drop.error + ' · Conexão original mantida')
+        const cable = g.cable
+        const action = 'Mover ' + cable.tag + ' de ' + describe(s, drop.from) + ' para ' + describe(s, target)
+        if (change(action, (x) => moveCableEnd(x, cable.id, drop.from, target))) {
+          choose({ kind: 'link', id: cable.id })
+          pending('')
+          notify(cable.tag + ' conectado a ' + describe(s, target))
+        }
+        return
+      }
+    }
     if (g.mode === 'port') {
       const a = g.key!,
-        b = data(document.elementFromPoint(e.clientX, e.clientY), 'port')
+        b = target
+      if (g.moved && cableAt(s, a)) return
       if (g.moved && b && a !== b) return connect(a, b)
       if (tool === 'cable' && write) {
         if (source && source !== a) {
@@ -706,6 +775,8 @@ function Editor({ initial }: { initial: ProjectData }) {
                 labels,
                 ghost,
                 valid: ghost && canPlace(s, ghost),
+                replug,
+                editable: write,
                 drag,
                 svgRef: svg,
                 zoom,
@@ -763,10 +834,29 @@ function Editor({ initial }: { initial: ProjectData }) {
               label="Tela cheia"
               onClick={full}
             />
-            {removing === null && write && visible && sel.kind === 'link' && tool === 'select' && (
-              <div className="hint wireHint">Puxe o cabo para criar curvas · Shift move todos os pontos</div>
+            {replug && (
+              <div
+                role="status"
+                className={
+                  'hint wireHint plugHint ' +
+                  (replug.error ? 'invalid' : replug.target && replug.target !== replug.from ? 'ready' : '')
+                }
+              >
+                {replug.error ||
+                  (replug.target && replug.target !== replug.from
+                    ? 'Solte para mover de ' +
+                      describe(s, replug.from) +
+                      ' para ' +
+                      describe(s, replug.target)
+                    : 'Arraste a ponta até uma porta livre · Esc cancela')}
+              </div>
             )}
-            {removing === null && (source || tool === 'cable') && (
+            {!replug && removing === null && write && visible && sel.kind === 'link' && tool === 'select' && (
+              <div className="hint wireHint">
+                Arraste a ponta para trocar de porta ou o meio para ajustar a curva
+              </div>
+            )}
+            {!replug && removing === null && (source || tool === 'cable') && (
               <div className="hint">
                 {source ? 'Clique na porta de destino' : 'Arraste entre portas ou clique nas duas pontas'}
               </div>

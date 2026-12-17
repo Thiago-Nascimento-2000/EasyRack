@@ -12,6 +12,9 @@ import {
   newLink,
   connectionError,
   removeDevice,
+  moveCableEnd,
+  cableAt,
+  resolve,
   freeRoute,
   resetRoute,
   routePoints,
@@ -97,6 +100,11 @@ test('Uma ligação entre racks continua vinculada após mover equipamento', () 
   d.u = 1
   d.rack = 'outra'
   assert.equal(validate(s).links[0].a, c.a)
+  const remote = c.b,
+    next = endpoint(d, 2)
+  moveCableEnd(s, c.id, c.a, next)
+  assert.equal(validate(s).links[0].a, next)
+  assert.equal(c.b, remote)
 })
 test('VM exige host, não ocupa U e protege o host contra exclusão acidental', () => {
   const s = sample()
@@ -146,4 +154,36 @@ test('A etiqueta é opcional em projetos anteriores e tem limite ao importar', (
   assert.equal(validate(s).racks[0].label, 'Financeiro · 2º andar')
   s.racks[0].label = 'x'.repeat(61)
   assert.throws(() => validate(s))
+})
+
+test('Mudar as duas pontas preserva rota, dados do cabo e identificação das portas', () => {
+  const s = sample(),
+    link = s.links[0],
+    { a, b } = link
+  s.links = [link]
+  const switchPort = endpoint(resolve(s, a).d, 2),
+    panelPort = endpoint(resolve(s, b).d, 6)
+  link.tint = '#ffaa00'
+  link.group = 'LAN'
+  link.notes = 'Manter os dados'
+  link.length = '1.2'
+  freeRoute(link, 'front').push({ x: 50, y: 116 })
+  const before = structuredClone(link)
+  moveCableEnd(s, link.id, a, switchPort)
+  assert.equal(cableAt(s, a), undefined)
+  assert.equal(cableAt(s, b), link)
+  moveCableEnd(s, link.id, b, panelPort)
+  assert.deepEqual(validate(s).links[0], { ...before, a: switchPort, b: panelPort })
+  assert.equal(cableAt(s, b), undefined)
+})
+test('Destino ocupado, incompatível, inexistente ou no equipamento oposto mantém o cabo intacto', () => {
+  const s = sample(),
+    link = s.links[0],
+    original = structuredClone(link)
+  const wrong = endpoint(resolve(s, link.a).d, 2)
+  resolve(s, wrong).p.kind = 'SC'
+  for (const to of [s.links[1].a, wrong, 'ausente:1', endpoint(resolve(s, link.b).d, 1)]) {
+    assert.throws(() => moveCableEnd(s, link.id, link.a, to))
+    assert.deepEqual(link, original)
+  }
 })

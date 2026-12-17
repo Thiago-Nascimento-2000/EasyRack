@@ -706,6 +706,7 @@ export function Dialogs(pr: Props) {
             ['Remover equipamento', 'Arraste para fora do rack'],
             ['Mover curvas juntas', 'Shift + arrastar o cabo'],
             ['Criar conexão', 'Arraste entre portas'],
+            ['Trocar de porta', 'Arraste a ponta do cabo até uma porta livre'],
             ['Rota manual', 'Arraste o cabo'],
             ['Remover ponto de rota', 'Duplo clique no ponto'],
           ].map(([k, v]) => (

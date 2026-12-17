@@ -82,12 +82,15 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 
 - Use **Novo rack** no topo. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*. Clique no nome do rack para buscar outro, editar a identificação ou trocar de ambiente.
 - Com **Selecionar (V)**, arraste o corpo de um equipamento para fora do rack ou até a área de descarte. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
+- Para trocar de porta, arraste a ponta conectada até outra porta livre e compatível. O verde indica um destino válido. O vermelho mantém a ligação original. A etiqueta, a cor e as curvas permanecem no mesmo cabo.
 - Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dois cliques removem um ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
 
 <details>
 <summary>Ver a lista de racks e o ajuste livre dos cabos</summary>
 
 ![Racks identificados por setor e andar](docs/images/racks.png)
+
+![Troca da ponta de um cabo para uma porta livre](docs/images/troca-porta.png)
 
 ![Pontos de ajuste da curva em um rack etiquetado](docs/images/curvas.png)
 

@@ -216,7 +216,10 @@ export function route(
   const sag = Math.max(35, Math.min(Math.abs(dx) * 0.37 + 36, 90)) + offset
   return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + sag, b.x, b.y + sag, b.x, b.y].join(' ')
 }
+export type Replug = { from: string; end: XY; target: string; error: string }
 export type CanvasProps = {
+  replug?: Replug
+  editable: boolean
   s: State
   r: Rack
   logical: boolean
@@ -232,6 +235,8 @@ export type CanvasProps = {
   pan: XY
 }
 export function Drawing({
+  replug,
+  editable,
   s,
   r,
   logical,
@@ -475,12 +480,14 @@ export function Drawing({
       )}
       {visible &&
         ordered.map((l) => {
+          // Só a extremidade visual acompanha o ponteiro. Os alvos continuam nas portas reais.
+          const previewPos = (k: string) => (replug?.from === k ? replug.end : pos(k))
           const focus = wires.has(l.id),
-            a = pos(l.a),
-            b = pos(l.b),
+            a = previewPos(l.a),
+            b = previewPos(l.b),
             color = lit[l.a],
             w = (logical ? 3 : l.width) + (focus ? 1 : 0)
-          const path = route(s, r, l, back, logical, geo)
+          const path = route(s, r, l, back, logical, replug ? { ...geo, pos: previewPos } : geo)
           const remote = [l.a, l.b].find((k) => resolve(s, k).d.rack !== r.id)
           const rackName = remote ? rackTitle(s.racks.find((a) => a.id === resolve(s, remote).d.rack)!) : ''
           const points = routePoints(l, routeView(s, r, l, logical, back))
@@ -580,12 +587,15 @@ export function Drawing({
           if (!logical && p.rear !== back) return null
           const k = endpoint(d, i),
             pt = pos(k)
+          const movingEnd = editable && visible && lit[k]
+          const hovered = replug?.target === k
+          const feedback = replug?.error ? '#f43f5e' : '#10d88b'
           const tagWidth = Math.min(210, Math.max(54, p.label.length * 6.2 + 12))
           const tag =
             p.label !== String(i + 1).padStart(2, '0') && p.label !== String((i % 24) + 1).padStart(2, '0')
           return (
             <g key={k}>
-              {((labels && tag) || sel.id === k) && (
+              {((labels && tag) || (replug ? hovered : sel.id === k)) && (
                 <g pointerEvents="none" transform={'translate(' + pt.x + ' ' + (pt.y - 19) + ')'}>
                   <rect
                     x={-tagWidth / 2}
@@ -601,6 +611,20 @@ export function Drawing({
                   </text>
                 </g>
               )}
+              {hovered && (
+                <rect
+                  pointerEvents="none"
+                  x={pt.x - 10}
+                  y={pt.y - 9}
+                  width="20"
+                  height="18"
+                  rx="3"
+                  fill={feedback}
+                  fillOpacity=".26"
+                  stroke={feedback}
+                  strokeWidth="2.5"
+                />
+              )}
               <rect
                 data-port={k}
                 x={pt.x - 8}
@@ -609,15 +633,24 @@ export function Drawing({
                 height="14"
                 rx="2"
                 fill="transparent"
-                className="target"
+                className={movingEnd ? 'target plug' : 'target'}
               >
-                <title>{d.name + ' · ' + p.label + ' · ' + p.kind + (p.rear ? ' · Traseira' : '')}</title>
+                <title>
+                  {d.name +
+                    ' · ' +
+                    p.label +
+                    ' · ' +
+                    p.kind +
+                    (p.rear ? ' · Traseira' : '') +
+                    (movingEnd ? ' · Arraste a ponta para outra porta livre' : '')}
+                </title>
               </rect>
             </g>
           )
         }),
       )}
       {visible &&
+        !replug &&
         handles?.map((p, i) => (
           <g key={i} data-link={selected!.id} data-bend={i} transform={'translate(' + p.x + ' ' + p.y + ')'}>
             <title>Arraste para mover · Duplo clique para remover</title>
