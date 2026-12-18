@@ -166,6 +166,68 @@ try {
   )
   await click('Desfazer')
   await waitSave()
+  // A porta do telefone fica visível nas duas faces. A mesma passagem deve
+  // aparecer espelhada quando a porta do modem também estiver visível.
+  await page.locator('.part').filter({ hasText: 'Telefone IP' }).click()
+  await waitSave()
+  const phonePort = page.locator('.target').filter({ hasText: 'Telefone IP · LAN' })
+  const modemPort = page.locator('.target').filter({ hasText: 'Modem Vivo · 02 · RJ45' })
+  const phoneWire = page.locator('.wire').filter({
+    has: page.locator('[data-port="' + (await phonePort.getAttribute('data-port')) + '"]'),
+  })
+  const hitsGuide = async () => {
+    const box = await guide.boundingBox()
+    return phoneWire.locator('.hit').evaluateAll(
+      (paths, box) =>
+        paths.some((path) => {
+          const matrix = path.getScreenCTM()
+          const length = path.getTotalLength()
+          for (let i = 0; i <= 400; i++) {
+            const p = path.getPointAtLength((length * i) / 400).matrixTransform(matrix)
+            if (Math.abs(p.x - box.x - box.width / 2) < 3 && p.y > box.y && p.y < box.y + box.height)
+              return true
+          }
+          return false
+        }),
+      box,
+    )
+  }
+  await pull(modemPort, phonePort)
+  await waitSave()
+  await click('Frente')
+  await screen('guia-telefone-frente')
+  assert.ok(await hitsGuide(), 'A frente deve passar pela guia')
+  await click('Traseira')
+  await screen('guia-telefone-atras')
+  assert.ok(await hitsGuide(), 'A traseira deve passar pela guia')
+  // Crie uma curva no trecho que sai do modem e limpe apenas o ajuste manual.
+  const dragStart = await phoneWire.locator('.hit').evaluate((path) => {
+    const p = path.getPointAtLength(110).matrixTransform(path.getScreenCTM())
+    return [p.x, p.y]
+  })
+  await page.mouse.move(...dragStart)
+  await page.mouse.down()
+  await page.mouse.move(dragStart[0], dragStart[1] + 32, { steps: 5 })
+  await page.mouse.up()
+  await waitSave()
+  assert.equal(await page.locator('[data-bend]').count(), 1)
+  assert.ok(await hitsGuide(), 'A curva editável deve preservar a passagem')
+  await click('Limpar curvas (1)')
+  await waitSave()
+  assert.ok(await hitsGuide(), 'Limpar curvas deve preservar a passagem')
+  await click('Desfazer')
+  await click('Desfazer')
+  await click('Desfazer')
+  await waitSave()
+  await click('Frente')
+  await pull(phonePort, guide)
+  await passHint.waitFor()
+  await modemPort.click()
+  await waitSave()
+  assert.ok(await hitsGuide(), 'A guia escolhida deve funcionar também no sentido inverso')
+  await click('Desfazer')
+  await click('Desfazer')
+  await waitSave()
   await click('Frente')
   await click('Alternar tema')
   await screen('dark')

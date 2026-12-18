@@ -8,6 +8,8 @@ import {
   powerKind,
   powerCable,
   connectorName,
+  cableAt,
+  other,
   connectionError,
   topologyOnly,
   isGuest,
@@ -149,6 +151,19 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
       right = Math.max(right, pt.x + 315)
       return { n, pt, height, shown, target }
     })
+  // A guia é a mesma nas duas faces. Só a posição horizontal se espelha.
+  function passage(link: Link, farIndex: number) {
+    const guide =
+      devices.find((g) => g.kind === 'vertical' && link.via.includes(g.id)) ??
+      devices.find((g) => g.kind === 'vertical' && g.x > W / 2) ??
+      devices.find((g) => g.kind === 'vertical')
+    if (!guide) return
+    return {
+      id: guide.id,
+      x: left(guide, back) + guide.w / 2,
+      y: top(r, guide) + Math.min(guide.h * U - 10, 20 + (farIndex % 8) * 18),
+    }
+  }
   function pos(k: string) {
     const { d, i, p } = resolve(s, k)
     if (d.rack !== r.id) {
@@ -174,15 +189,9 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
     }
     // Um cabo que troca de face entra pela guia lateral. A outra ponta é exibida na face oposta.
     if (p.rear !== back) {
-      const c = s.links.find((l) => l.a === k || l.b === k)
-      const far = c && resolve(s, c.a === k ? c.b : c.a)
-      const lane = (far?.i || 0) % 8
-      const guide =
-        devices.find((g) => g.kind === 'vertical' && c?.via.includes(g.id)) ??
-        devices.find((g) => g.kind === 'vertical' && g.x > W / 2) ??
-        devices.find((g) => g.kind === 'vertical')
-      const x = guide ? left(guide, back) + guide.w / 2 : back ? 65 : 585
-      return { x, y: guide ? top(r, guide) + 20 + lane * 18 : top(r, d) + d.h * 25 }
+      const c = cableAt(s, k)
+      const guide = c && passage(c, resolve(s, other(c, k)).i)
+      return guide ?? { x: back ? 65 : 585, y: top(r, d) + d.h * 25 }
     }
     return { x: left(d, back) + (back ? d.w - p.x : p.x), y: top(r, d) + p.y }
   }
@@ -209,6 +218,7 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
     hosts,
     cards,
     positions,
+    passage,
     pos,
     width: logical ? Math.max(650, right) : maxX - minX,
     height: logical ? Math.max(440, bottom) : maxY - minY,
@@ -280,7 +290,16 @@ export function layout(s: State, active: Rack, logical: boolean, back: boolean, 
       x: left - frame.x + (p.x - frame.minX) * sx,
       y: top - frame.y + (p.y - frame.minY) * sy,
     }))
-    return { frame, remote, across, local, view, points }
+    // A estação externa é visível nas duas faces. Quando a porta interna
+    // aparece, a guia deixa de ser a ponta visual e passa a integrar o trajeto.
+    let guide
+    if (!logical && !remote && !across) {
+      const first = resolve(s, l.a)
+      const last = resolve(s, l.b)
+      const [desk, inside] = first.d.outside ? [first, last] : [last, first]
+      if (desk.d.outside && !inside.d.outside && inside.p.rear === back) guide = frame.passage(l, desk.i)
+    }
+    return { frame, remote, across, local, view, points, guide }
   }
   function at(pt: XY) {
     if (logical)
@@ -339,12 +358,72 @@ export function curve(list: XY[]) {
   )
 }
 type WireLayout = ReturnType<ReturnType<typeof layout>['wire']>
+// Insira a passagem no trecho com o menor desvio. Ela não vira uma curva
+// editável, por isso os dois segmentos adjacentes compartilham o mesmo índice.
+function insertGuide(nodes: XY[], guide: XY) {
+  const distance = (p: XY, q: XY) => Math.hypot(p.x - q.x, p.y - q.y)
+  let shortest = Infinity,
+    index = 1
+  for (let i = 1; i < nodes.length; i++) {
+    const a = nodes[i - 1],
+      b = nodes[i]
+    const extra = distance(a, guide) + distance(guide, b) - distance(a, b)
+    if (extra < shortest) {
+      shortest = extra
+      index = i
+    }
+  }
+  nodes.splice(index, 0, guide)
+  return index
+}
+
+// Arredonde apenas as quinas, sem ultrapassar os trechos curtos da guia.
+function roundedPath(nodes: XY[]) {
+  let path = `M${nodes[0].x} ${nodes[0].y}`
+  for (let i = 1; i < nodes.length - 1; i++) {
+    const p = nodes[i]
+    const toward = (q: XY) => {
+      const dx = q.x - p.x,
+        dy = q.y - p.y
+      const t = Math.min(0.5, 15 / Math.hypot(dx, dy))
+      return [p.x + dx * t, p.y + dy * t]
+    }
+    path += ` L${toward(nodes[i - 1])} Q${p.x},${p.y} ${toward(nodes[i + 1])}`
+  }
+  const end = nodes[nodes.length - 1]
+  return path + ` L${end.x},${end.y}`
+}
+
+function guidedStation(r: Rack, port: XY, guide: XY, desk: XY, offset: number, reverse: boolean) {
+  const right = desk.x > 325
+  const lane = (right ? 642 : 8) + offset
+  const sameSide = right === guide.x > 325
+  // Se a guia estiver do outro lado, contorne pela travessa mais próxima.
+  const bottom = guide.y >= rackHeight(r) / 2
+  const exit = sameSide ? guide.y + (bottom ? 22 : -22) : bottom ? rackHeight(r) - 15 + offset : 15 + offset
+  const turn = bottom
+    ? Math.min(port.y + 29 + offset, guide.y - 20)
+    : Math.max(port.y + 29 + offset, guide.y + 20)
+  const nodes = [
+    port,
+    { x: port.x, y: turn },
+    { x: guide.x, y: turn },
+    guide,
+    { x: guide.x, y: exit },
+    { x: lane, y: exit },
+    { x: lane, y: desk.y + 36 },
+    { x: desk.x, y: desk.y + 36 },
+    desk,
+  ]
+  return roundedPath(reverse ? nodes.reverse() : nodes)
+}
+
 function route(s: State, l: Link, back: boolean, logical: boolean, wire: WireLayout, a: XY, b: XY) {
-  const { frame, points, across } = wire
+  const { frame, points, across, guide } = wire
   const { rack: r, devices } = frame
   const dx = b.x - a.x,
     dy = b.y - a.y
-  if (points) return curve([a, ...points, b])
+  if (points && !guide) return curve([a, b])
   if (logical) {
     if (across && Math.abs(dx) > Math.abs(dy)) {
       const mid = (a.x + b.x) / 2
@@ -364,12 +443,23 @@ function route(s: State, l: Link, back: boolean, logical: boolean, wire: WireLay
   const manual = l.via
     .map((v) => devices.find((d) => d.id === v))
     .filter((d): d is Device => !!d && !(crossing && d.kind === 'vertical'))
-  if (manual.length)
-    return curve([
+  if (guide && manual.every((d) => d.id === guide.id)) {
+    const reverse = !!resolve(s, l.a).d.outside
+    return guidedStation(r, reverse ? b : a, guide, reverse ? a : b, offset, reverse)
+  }
+  if (manual.length) {
+    const nodes = [
       a,
-      ...manual.map((d) => ({ x: left(d, back) + d.w / 2 + offset, y: top(r, d) + d.h * 25 + offset })),
+      ...manual.map((d) =>
+        d.id === guide?.id
+          ? guide
+          : { x: left(d, back) + d.w / 2 + offset, y: top(r, d) + d.h * 25 + offset },
+      ),
       b,
-    ])
+    ]
+    if (guide && !nodes.includes(guide)) insertGuide(nodes, guide)
+    return curve(nodes)
+  }
   if (across) {
     const reach = dx * 0.35
     const sag = Math.min(38, Math.abs(dx) / 10) + offset
@@ -1011,7 +1101,9 @@ export function Drawing({
             color = lit[l.a],
             power = powerCable(s, l),
             w = (logical ? (power ? 5 : 3) : l.width) + (focus ? 1 : 0)
-          const path = route(s, l, back, logical, wire, a, b)
+          const bends = points?.length ? [a, ...points, b] : undefined
+          const guideIndex = bends && wire.guide ? insertGuide(bends, wire.guide) : -1
+          const path = bends ? curve(bends) : route(s, l, back, logical, wire, a, b)
           const rackName = remote ? rackTitle(s.racks.find((a) => a.id === resolve(s, remote).d.rack)!) : ''
           const center = points?.length
             ? points[Math.floor(points.length / 2)]
@@ -1057,11 +1149,11 @@ export function Drawing({
                   />
                 </>
               )}
-              {points?.length ? (
-                segments([a, ...points, b]).map(({ start, cubic }, i) => (
+              {bends ? (
+                segments(bends).map(({ start, cubic }, i) => (
                   <path
                     key={i}
-                    data-span={i}
+                    data-span={guideIndex >= 0 && i >= guideIndex ? i - 1 : i}
                     className="hit"
                     d={start + cubic}
                     stroke="transparent"
