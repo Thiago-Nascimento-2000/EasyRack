@@ -1,3 +1,4 @@
+import { ToolLogo, logoFor, LogoField } from './logos'
 import { useState } from 'react'
 import { Button as B, Field, Icon, type Change } from './ui'
 import { type Selection } from './drawing'
@@ -8,6 +9,10 @@ import {
   type Link,
   type Port,
   hostKinds,
+  isGuest,
+  canHost,
+  topologyOnly,
+  nodeType,
   portable,
   locationLabel,
   nextOutside,
@@ -27,10 +32,15 @@ import {
   routePoints,
   rackTitle,
   connectionError,
+  powerKind,
+  powerCable,
+  connectorName,
   newLink,
 } from './model.ts'
+import { editablePanel } from './panel'
 import { Thumbnail } from './hardware'
 export type InspectorProps = {
+  ask: import('./ui').Ask
   together: boolean
   logical: boolean
   back: boolean
@@ -52,7 +62,7 @@ export function Inspector(props: InspectorProps) {
   const wire = sel.kind === 'link' ? links.find((v) => v.id === sel.id) : port ? cableAt(s, sel.id) : null
   const place = s.places.find((p) => p.id === r.place)!
   const slots = Array.from({ length: r.units }, (_, i) =>
-      dev.some((d) => !d.outside && d.kind !== 'vm' && d.u <= i + 1 && d.u + d.h > i + 1),
+      dev.some((d) => !d.outside && !topologyOnly(d) && d.u <= i + 1 && d.u + d.h > i + 1),
     ),
     used = slots.filter(Boolean).length
   const pct = Math.round((used / r.units) * 100)
@@ -157,6 +167,7 @@ export function Inspector(props: InspectorProps) {
               {s.categories.map((c) => (
                 <button key={c.id} className="legend" onClick={() => open('class:' + c.id)}>
                   <i style={{ background: c.color }} />
+                  {c.power && <Icon name="Zap" size={14} />}
                   {c.name}
                   <span>{links.filter((l) => l.category === c.id).length}</span>
                 </button>
@@ -175,9 +186,11 @@ export function Inspector(props: InspectorProps) {
             {d && (
               <section>
                 <div className="objectHead">
-                  {d.kind === 'vm' ? (
+                  {logoFor(d) ? (
+                    <ToolLogo item={d} size={33} />
+                  ) : topologyOnly(d) ? (
                     <span className="symbol">
-                      <Icon name="Boxes" />
+                      <Icon name={nodeType(d.kind)?.[2] || 'Boxes'} />
                     </span>
                   ) : (
                     <Thumbnail t={d} />
@@ -185,7 +198,7 @@ export function Inspector(props: InspectorProps) {
                   <div className="grow">
                     <h3>{d.name}</h3>
                     <small>
-                      {d.kind === 'vm' ? 'Máquina virtual' : (d.brand || d.model) + ' · ' + locationLabel(d)}
+                      {topologyOnly(d) ? locationLabel(d) : (d.brand || d.model) + ' · ' + locationLabel(d)}
                     </small>
                   </div>
                 </div>
@@ -203,6 +216,20 @@ export function Inspector(props: InspectorProps) {
                 <section>
                   <h4>Equipamento</h4>
                   <fieldset disabled={!write}>
+                    {write && !topologyOnly(d) && editablePanel(d) && (
+                      <B
+                        icon="SquarePen"
+                        className="outlineBtn"
+                        text="Editar painel"
+                        onClick={() => open('panel')}
+                      />
+                    )}
+                    {(props.logical || hostKinds.includes(d.kind)) && (
+                      <LogoField
+                        value={d.meta.logo || ''}
+                        change={(v) => deviceEdit((a) => (a.meta.logo = v))}
+                      />
+                    )}
                     <Field label="Nome" value={d.name} onSave={(v) => deviceEdit((a) => (a.name = v))} />
                     <div className="fields">
                       <Field
@@ -215,14 +242,14 @@ export function Inspector(props: InspectorProps) {
                         value={d.model}
                         onSave={(v) => deviceEdit((a) => (a.model = v))}
                       />
-                      {d.kind === 'vm' ? (
+                      {isGuest(d) ? (
                         <Field
-                          label="Host físico"
+                          label="Host"
                           value={d.meta.host}
-                          options={dev.filter((a) => hostKinds.includes(a.kind)).map((a) => [a.id, a.name])}
+                          options={dev.filter((a) => canHost(a, d.kind)).map((a) => [a.id, a.name])}
                           onSave={(v) => deviceEdit((a) => (a.meta.host = v))}
                         />
-                      ) : d.outside ? null : (
+                      ) : d.outside || topologyOnly(d) ? null : (
                         <>
                           <Field
                             label="Unidade (U)"
@@ -277,7 +304,12 @@ export function Inspector(props: InspectorProps) {
                       <Field
                         label="Porta de uplink"
                         value={d.meta.uplink}
-                        options={['', ...d.ports.map((p, i): [string, string] => [String(i), p.label])]}
+                        options={[
+                          '',
+                          ...d.ports.flatMap((p, i): [string, string][] =>
+                            powerKind(p) ? [] : [[String(i), p.label]],
+                          ),
+                        ]}
                         onSave={(v) => deviceEdit((a) => (a.meta.uplink = v))}
                       />
                     )}
@@ -285,7 +317,7 @@ export function Inspector(props: InspectorProps) {
                 </section>
                 {hostKinds.includes(d.kind) && (
                   <section>
-                    <h4>Máquinas virtuais</h4>
+                    <h4>{d.kind === 'proxmox' ? 'VMs e containers' : 'Máquinas virtuais'}</h4>
                     {s.devices
                       .filter((v) => v.meta.host === d.id)
                       .map((v) => (
@@ -296,7 +328,15 @@ export function Inspector(props: InspectorProps) {
                           onClick={() => select({ kind: 'device', id: v.id })}
                         />
                       ))}
+                    {write && d.kind === 'proxmox' && (
+                      <B icon="Plus" text="Cadastrar LXC" onClick={() => open('node:' + d.id)} />
+                    )}
                     {write && <B icon="Plus" text="Cadastrar VM" onClick={() => open('vm:' + d.id)} />}
+                  </section>
+                )}
+                {write && props.logical && (
+                  <section>
+                    <B icon="FileText" text="Adicionar anotação" onClick={() => open('annotate:' + d.id)} />
                   </section>
                 )}
                 {!!d.ports.length && (
@@ -309,13 +349,13 @@ export function Inspector(props: InspectorProps) {
                         return (
                           <button
                             key={i}
-                            title={p.kind + ' · ' + p.label}
+                            title={connectorName(p.kind) + ' · ' + p.label}
                             style={{
                               borderBottomColor: s.categories.find((a) => a.id === c?.category)?.color,
                             }}
                             onClick={() => goPort(k)}
                           >
-                            {p.rear && !d.outside ? 'T' : ''}
+                            {powerKind(p) ? <Icon name="Zap" size={12} /> : p.rear && !d.outside ? 'T' : ''}
                             {p.label}
                           </button>
                         )
@@ -331,9 +371,13 @@ export function Inspector(props: InspectorProps) {
                       icon="Trash2"
                       className="danger"
                       text="Excluir equipamento"
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          confirm('Excluir ' + d.name + ' e todas as suas conexões?') &&
+                          (await props.ask(
+                            'Excluir ' + d.name + '?',
+                            'As conexões deste equipamento também serão removidas.',
+                            'Excluir',
+                          )) &&
                           change('Excluir ' + d.name, (x) => removeDevice(x, d.id))
                         )
                           select(rackSel)
@@ -346,7 +390,8 @@ export function Inspector(props: InspectorProps) {
             {d && port && (
               <section>
                 <h4>
-                  Porta {port.i + 1} · {port.p.kind} · {port.p.rear ? 'Traseira' : 'Frente'}
+                  {powerKind(port.p) ? 'Energia' : 'Porta ' + (port.i + 1)} · {connectorName(port.p.kind)} ·{' '}
+                  {port.p.rear ? 'Traseira' : 'Frente'}
                 </h4>
                 <fieldset disabled={!write}>
                   <Field
@@ -363,17 +408,24 @@ export function Inspector(props: InspectorProps) {
                 {!wire && <Connector {...props} />}
                 <fieldset disabled={!write}>
                   {meta(
-                    {
-                      ip: 'IP',
-                      mac: 'MAC',
-                      vlan: 'VLAN',
-                      speed: 'Velocidade',
-                      poe: 'PoE',
-                      sector: 'Setor',
-                      location: 'Localização',
-                      status: 'Status',
-                      notes: 'Observações',
-                    },
+                    powerKind(port.p)
+                      ? {
+                          voltage: 'Tensão (V)',
+                          watts: 'Potência (W)',
+                          circuit: 'Circuito',
+                          notes: 'Observações',
+                        }
+                      : {
+                          ip: 'IP',
+                          mac: 'MAC',
+                          vlan: 'VLAN',
+                          speed: 'Velocidade',
+                          poe: 'PoE',
+                          sector: 'Setor',
+                          location: 'Localização',
+                          status: 'Status',
+                          notes: 'Observações',
+                        },
                     port.p,
                     (k, v) => deviceEdit((a) => (a.ports[port.i].meta[k] = v)),
                   )}
@@ -405,17 +457,27 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
   const [rack, setRack] = useState(r.id),
     [device, setDevice] = useState(''),
     [dest, set] = useState('')
+  const supply = powerKind(resolve(s, sel.id).p)
   const targets = s.devices.filter(
-    (d) => d.rack === rack && d.id !== resolve(s, sel.id).d.id && d.ports.length,
+    (d) =>
+      d.rack === rack &&
+      d.id !== resolve(s, sel.id).d.id &&
+      d.ports.length &&
+      (!supply || d.ports.some((_, i) => !connectionError(s, sel.id, endpoint(d, i)))),
   )
   const options =
     targets
       .find((d) => d.id === device)
-      ?.ports.map((p, i) => endpoint(targets.find((d) => d.id === device)!, i))
+      ?.ports.map((p, i) =>
+        endpoint(
+          targets.find((d) => d.id === device)!,
+          i,
+        ),
+      )
       .filter((k) => !connectionError(s, sel.id, k)) || []
   return (
     <fieldset disabled={!write}>
-      <h4>Nova conexão</h4>
+      <h4>{supply ? 'Cabo de energia · ' + supply : 'Nova conexão'}</h4>
       <Field
         label="Rack de destino"
         value={rack}
@@ -450,7 +512,7 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
             ['', options.length ? 'Escolha uma porta' : 'Sem portas compatíveis livres'],
             ...options.map((k): [string, string] => {
               const { p } = resolve(s, k)
-              return [k, p.kind + ' · ' + p.label + (p.rear ? ' · traseira' : '')]
+              return [k, connectorName(p.kind) + ' · ' + p.label + (p.rear ? ' · traseira' : '')]
             }),
           ]}
           onSave={set}
@@ -459,7 +521,7 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
       <B
         primary
         disabled={!dest}
-        icon="Cable"
+        icon={supply ? 'Zap' : 'Cable'}
         text={rack === r.id ? 'Conectar' : 'Conectar racks'}
         onClick={() => {
           const c = newLink(s, sel.id, dest)
@@ -473,6 +535,7 @@ function Connector({ s, r, sel, write, change, select, open }: InspectorProps) {
   )
 }
 function LinkFields({
+  ask,
   s,
   r,
   logical,
@@ -485,6 +548,7 @@ function LinkFields({
   open,
   sel,
 }: InspectorProps & { wire: Link }) {
+  const power = powerCable(s, c)
   const origin = s.racks.find((a) => a.id === resolve(s, c.a).d.rack)!
   const anchor = together && origin.place === r.place ? origin : r
   const view = routeView(s, anchor, c, logical, back)
@@ -493,12 +557,19 @@ function LinkFields({
     change('Cabo ' + c.tag, (x) => fn(x.links.find((l) => l.id === c.id)!))
   return (
     <section>
-      <h4>Conexão {c.tag}</h4>
+      <h4>
+        {power ? 'Cabo de energia ' + power : 'Conexão'} {c.tag}
+      </h4>
+      {c.legacyPower && (
+        <p className="danger">
+          Ligação antiga entre conectores do mesmo tipo. Mova uma ponta para uma entrada ou saída compatível.
+        </p>
+      )}
       {[c.a, c.b].map((k, i) => (
         <B
           key={k}
           className="route"
-          icon={i ? 'ArrowRight' : 'EthernetPort'}
+          icon={power ? 'Zap' : i ? 'ArrowRight' : 'EthernetPort'}
           text={locationOf(s, k)}
           onClick={() => select({ kind: 'port', id: k })}
         />
@@ -519,8 +590,9 @@ function LinkFields({
         </div>
         <Field
           label="Classificação e cor"
+          disabled={!!power}
           value={c.category}
-          options={s.categories.map((a) => [a.id, a.name])}
+          options={s.categories.filter((a) => !!a.power === !!power).map((a) => [a.id, a.name])}
           onSave={(v) =>
             edit((l) => {
               l.category = v
@@ -562,8 +634,8 @@ function LinkFields({
         </label>
         <h4>Roteamento · {logical ? 'Topologia' : back ? 'Traseira' : 'Frente'}</h4>
         <small>
-          Arraste a ponta até outra porta livre. Para ajustar a curva, puxe o meio do cabo. Dê dois cliques
-          para apagar um ponto.
+          Arraste a ponta para trocar de porta ou o meio para ajustar a curva. Clique duas vezes no cabo para
+          limpar as curvas desta vista ou em um ponto para apagar só aquele ponto.
         </small>
         <B
           icon="Route"
@@ -615,9 +687,13 @@ function LinkFields({
           icon="Unplug"
           className="danger"
           text="Desconectar"
-          onClick={() => {
+          onClick={async () => {
             if (
-              confirm('Desconectar ' + c.tag + '?') &&
+              (await ask(
+                'Desconectar ' + c.tag + '?',
+                describe(s, c.a) + ' ↔ ' + describe(s, c.b),
+                'Desconectar',
+              )) &&
               change('Desconectar ' + c.tag, (x) => (x.links = x.links.filter((l) => l.id !== c.id)))
             )
               select(rackSel)

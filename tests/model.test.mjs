@@ -48,7 +48,9 @@ test('Encaixe e bloqueio de sobreposição, incluindo itens de largura parcial',
   assert.equal(vacancy(s, item).u, 10)
   for (const u of [0, 1, 9, 11, 17]) assert.equal(canPlace(s, { ...item, u }), false)
   assert.ok(canPlace(s, { ...item, w: 35, x: 86, u: 5 }))
-  assert.ok(!canPlace(s, { ...item, w: 40, x: 60, u: 5 }))
+  assert.ok(canPlace(s, { ...item, w: 40, x: 60, u: 5 }))
+  assert.ok(!canPlace(s, { ...item, w: 40, x: 40, u: 3 }))
+  assert.ok(canPlace(s, { ...item, w: 40, x: 40, u: 4 }))
   assert.throws(() => validate({ ...s, devices: [...s.devices, { ...item, u: 9 }] }), /sobreposto/)
 })
 test('Recusa ponta inexistente, duplicada e tipo incompatível', () => {
@@ -241,4 +243,88 @@ test('Telefone IP rastreia o computador até a LAN e telefone fixo exige linha a
   const path = trace(validate(s), endpoint(pc, 0))
   assert.ok(path.found.has(endpoint(sw, 2)))
   assert.ok(!path.found.has(endpoint(fixed, 0)))
+})
+
+test('Modem Claro antigo ocupa 3U sem perder tomadas, etiquetas ou conexões', () => {
+  const s = sample(),
+    tower = s.devices.find((d) => d.kind === 'tower')
+  tower.ports.pop() // Modelo anterior à entrada DC
+  tower.w = 78
+  tower.h = 5
+  tower.ports[4].y = 170
+  tower.ports[0].label = 'Uplink'
+  const restored = validate(s)
+  const compact = restored.devices.find((d) => d.id === tower.id)
+  assert.equal(compact.h, 3)
+  assert.equal(compact.w, 46)
+  assert.equal(compact.ports[0].label, 'Uplink')
+  assert.deepEqual(restored.links, s.links)
+  assert.deepEqual(validate(restored), restored)
+})
+test('Nobreak antigo mantém oito tomadas e os vínculos ao encolher', () => {
+  const s = sample()
+  const legacy = instantiate(
+    make('UPS', 'ups', 8, '', 'UPS', 2, 540, '#272a2d', 'Energia', true),
+    'principal',
+    8,
+  )
+  s.devices = []
+  s.links = []
+  s.devices.push(legacy)
+  const pdu = instantiate(
+    library.find((a) => a.kind === 'pdu'),
+    'principal',
+    10,
+  )
+  s.devices.push(pdu)
+  legacy.ports[7].meta.notes = 'Reserva'
+  s.links.push(newLink(s, endpoint(legacy, 7), endpoint(pdu, 10)))
+  const restored = validate(s)
+  const ups = restored.devices.find((d) => d.id === legacy.id)
+  assert.equal(ups.w, 98)
+  assert.equal(ups.ports[7].meta.notes, 'Reserva')
+  assert.deepEqual(restored.links, s.links)
+  assert.equal(new Set(ups.ports.slice(0, 8).map((p) => p.x + '-' + p.y)).size, 8)
+  for (const t of library.filter((t) => t.kind === 'ups' && t.brand)) {
+    assert.equal(t.ports.filter((p) => p.rear && p.kind === 'Energia').length, 4)
+    assert.equal(t.ports.at(-1).kind, 'Entrada AC')
+    assert.ok(canPlace(restored, instantiate(t, 'principal', 8, ups.w)))
+  }
+})
+
+test('Alimentação separa AC, DC e dados e bloqueia ciclos', () => {
+  const s = sample()
+  s.links = []
+  const [ups, pdu, sw, adapter, router] = (s.devices = [
+    'Nobreak',
+    'Régua de energia',
+    'Switch 8 portas',
+    'Fonte AC/DC',
+    'Roteador',
+  ].map((name, i) =>
+    instantiate(
+      library.find((t) => t.name === name),
+      'principal',
+      i * 2 + 1,
+    ),
+  ))
+  const out = endpoint(ups, 0)
+  assert.match(connectionError(s, out, endpoint(pdu, 0)), /saída/)
+  assert.match(connectionError(s, out, endpoint(sw, 0)), /incompatíveis/)
+  assert.match(connectionError(s, out, endpoint(router, 5)), /incompatíveis/)
+  function connect(a, b) {
+    assert.equal(connectionError(s, a, b), '')
+    s.links.push(newLink(s, a, b))
+  }
+  connect(out, endpoint(pdu, 10))
+  assert.equal(s.links[0].tag, 'PWR-001')
+  assert.match(connectionError(s, endpoint(pdu, 0), endpoint(ups, 8)), /ciclo/)
+  connect(endpoint(sw, 8), endpoint(pdu, 0))
+  connect(endpoint(pdu, 1), endpoint(adapter, 0))
+  connect(endpoint(adapter, 1), endpoint(router, 5))
+  sw.meta.uplink = '1'
+  assert.equal(trace(s, endpoint(sw, 8)).wires.size, 2)
+  assert.ok(!trace(s, endpoint(sw, 8)).found.has(endpoint(sw, 1)))
+  assert.ok(s.links.every((l) => s.categories.find((c) => c.id === l.category).power))
+  assert.deepEqual(validate(s).links, s.links)
 })

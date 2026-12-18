@@ -69,10 +69,11 @@ Evite `down -v` se precisar preservar o banco. Alterar as senhas no arquivo apó
 | Área | O que você pode fazer |
 | --- | --- |
 | Racks | Montar racks de 1 a 100U lado a lado no mesmo ambiente, alternar frente e traseira e mover equipamentos entre racks. |
-| Equipamentos | Usar switches, patch panels, UniFi, modems, DVRs, servidores e nobreaks ou desenhar um modelo com portas próprias. |
-| Cabeamento | Arrastar entre portas compatíveis, passar por organizadores, ajustar curvas, agrupar cabos e definir cor, espessura e metragem. |
+| Equipamentos | Usar switches, patch panels, UniFi, modems, DVRs, servidores e nobreaks ou desenhar painéis com marca, LEDs, conectores e antenas. |
+| Cabeamento | Arrastar entre portas compatíveis, trocar de face pela guia lateral, ajustar curvas, agrupar cabos e definir cor, espessura e metragem. |
 | Portas RJ45 | Registrar etiqueta, IP, MAC, VLAN, velocidade, PoE, localização e estado. Imprimir QR Codes e rastrear o caminho pelo patch panel. |
-| Topologia | Posicionar dispositivos, vincular VMs aos hosts e documentar computadores, hosts KVM e switches KVM. |
+| Topologia | Organizar os racks do ambiente, acompanhar as ligações entre eles, posicionar 15 tipos de nó e agrupar VMs e LXC dentro do Proxmox. |
+| Anotações | Criar cartões coloridos por rack ou equipamento, arrastar na topologia e pesquisar o texto. |
 | Inventário | Pesquisar por nome, endereço ou etiqueta, registrar manutenções e consultar o histórico de alterações. |
 | Exportação | Gerar PDF, SVG e PNG do diagrama, Excel do inventário e JSON para transferir o projeto entre instalações. |
 
@@ -81,11 +82,13 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 ### Como organizar os racks e os cabos
 
 - Clique em **Novo rack**, mantenha o **Ambiente** selecionado e clique em **Criar rack**. A visão física mostra os racks da sala lado a lado. Clique no título de um rack para selecioná-lo. O contorno azul indica onde os cliques na biblioteca vão instalar os equipamentos.
-- Arraste uma peça de um rack para outro ou ligue duas portas compatíveis diretamente no desenho. Use **Isolar rack** para trabalhar em um só gabinete e **Ver ambiente** para voltar. A topologia mostra o rack selecionado.
+- Arraste uma peça de um rack para outro ou ligue duas portas compatíveis diretamente no desenho. Use **Isolar rack** para trabalhar em um só gabinete e **Ver ambiente** para voltar.
+- Em **Topologia**, arraste o título de um rack para mover o grupo inteiro. Os cabos acompanham as portas e a posição fica salva no projeto. **Organizar** distribui os racks da sala em uma grade.
 - Clique no nome do rack no topo para pesquisar, editar a identificação ou trocar de ambiente. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*.
 - Com **Selecionar (V)**, arraste um equipamento até a lixeira para excluí-lo. Quando há vários racks na tela, soltar uma peça fixa entre eles cancela o movimento. Na visão de um só rack, soltar fora também remove peças fixas. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
 - Para trocar de porta, arraste a ponta conectada até outra porta livre e compatível. O verde indica um destino válido. O vermelho mantém a ligação original. A etiqueta, a cor e as curvas permanecem no mesmo cabo.
-- Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dois cliques removem um ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
+- Para ligar frente e traseira, solte a ponta na **Guia lateral**. O rack vira automaticamente. Clique na porta livre de destino ou arraste da guia até ela.
+- Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dê dois cliques no cabo para deixá-lo reto ou em um ponto para remover só aquele ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
 
 <details>
 <summary>Ver a lista de racks e o ajuste livre dos cabos</summary>
@@ -120,7 +123,22 @@ Em **Computadores e telefonia**, clique no aparelho para posicioná-lo ao lado d
 ![Conexão entre dois racks com etiqueta, origem e destino](docs/images/interrack.png)
 
 <details>
-<summary>Ver a topologia e as máquinas virtuais</summary>
+<summary>Ver o editor de painéis e a passagem pela guia lateral</summary>
+
+![Editor de equipamento com marca, antenas, LEDs e portas](docs/images/editor-painel.png)
+
+![Nobreaks compactos Intelbras, SMS e genérico lado a lado](docs/images/nobreaks.png)
+
+![Guia lateral destacada na traseira para concluir uma ligação](docs/images/guia-lateral.png)
+
+</details>
+
+<details>
+<summary>Ver a topologia, as anotações e as máquinas virtuais</summary>
+
+![Proxmox, VMware e uma VM com anotação na topologia](docs/images/proxmox.png)
+
+![Topologia de dois racks do mesmo ambiente com uma ligação entre eles](docs/images/topologia-ambiente.png)
 
 ![Topologia sincronizada com as ligações do rack](docs/images/logic.png)
 

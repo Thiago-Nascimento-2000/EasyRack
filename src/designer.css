@@ -1,0 +1,341 @@
+.libraryEntry {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.libraryEntry .part {
+  min-width: 0;
+  flex: 1;
+  height: auto;
+  min-height: 49px;
+  padding-block: 6px;
+}
+.libraryEntry .part span {
+  min-width: 0;
+}
+.libraryEntry:has(.icon) .part small {
+  display: none;
+}
+dialog:has(.designer) {
+  width: min(1140px, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+}
+dialog:has(.designer) .sheet {
+  max-height: 94dvh;
+}
+dialog:has(.designer) .sheet > header {
+  padding: 13px 20px;
+}
+.sheet .inner:has(.designer) {
+  padding: 0;
+  display: block;
+}
+.designer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  grid-template-rows: minmax(475px, min(62dvh, 590px)) auto;
+  background: var(--paper);
+  color: var(--ink);
+}
+.designMain,
+.designSide {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.designSide {
+  border-left: 1px solid var(--line);
+}
+.designBar,
+.designSelection,
+.designTools,
+.designZoom,
+.designFooter,
+.swatches {
+  display: flex;
+  align-items: center;
+}
+.designBar {
+  padding: 10px 16px;
+  gap: 6px;
+  min-height: 57px;
+  border-bottom: 1px solid var(--line);
+}
+.designBar button {
+  font-size: 12px;
+}
+.designBar .switch button {
+  padding: 5px 15px;
+}
+.designSide .designBar button {
+  flex: 1;
+}
+.designFields {
+  padding: 18px 20px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.designFields > * {
+  flex-shrink: 0;
+}
+.designFields .fields {
+  gap: 10px;
+}
+.designFields h4 {
+  margin: 0;
+}
+.designFields label {
+  font-size: 12px;
+}
+.designFields input,
+.designFields select,
+.designSelection select {
+  height: 36px;
+  font-size: 13px;
+  min-width: 0;
+}
+.swatches {
+  gap: 8px;
+}
+.swatches button,
+.swatches input[type='color'] {
+  height: 30px;
+  min-height: 30px;
+  width: 30px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid #8091ab50;
+}
+.swatches button[aria-pressed='true'] {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.swatches input[type='color'] {
+  padding: 1px 3px;
+  cursor: pointer;
+  margin-left: auto;
+}
+.designCanvas {
+  background-color: #121d2c;
+  background-image: radial-gradient(#33445c 0.85px, transparent 1px);
+  background-size: 18px 18px;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.panelScroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.panelSpace {
+  padding: 32px 20px 50px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.panelSpace svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  touch-action: none;
+  filter: drop-shadow(0 9px 8px #0006);
+}
+.panelSpace svg:focus {
+  outline: none;
+}
+.panelSpace svg:focus-visible {
+  outline: 1px solid #4aa8ea;
+}
+.panelSpace .piece {
+  cursor: grab;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.panelSpace .piece:active {
+  cursor: grabbing;
+}
+.panelSpace .piece:hover {
+  stroke: #90dfff;
+  fill: #62c7ff1a;
+}
+.panelSpace .piece.selected {
+  stroke: #51dcff;
+  fill: #49c0ff22;
+  stroke-width: 2;
+}
+.designReadout {
+  position: absolute;
+  bottom: 23px;
+  left: 20px;
+  color: #aabed8;
+  font:
+    12px ui-monospace,
+    monospace;
+  pointer-events: none;
+}
+.designZoom {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  background: #1e2b3e;
+  border: 1px solid #35455a;
+  border-radius: 8px;
+}
+.designZoom button {
+  min-height: 32px;
+  font-size: 12px;
+  color: #eef4ff;
+  padding: 5px 8px;
+}
+.designZoom button:hover:not(:disabled) {
+  background: #324158;
+  color: #fff;
+}
+.designTools {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 10px 14px;
+  gap: 5px;
+  border-bottom: 1px solid var(--line);
+}
+.designTools button {
+  flex-direction: column;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 12px;
+  min-height: 62px;
+  padding: 6px 1px;
+}
+.designTools button:hover {
+  background: var(--soft);
+  color: var(--blue);
+}
+.designTools svg,
+.designTools b {
+  color: var(--blue);
+}
+.designTools b {
+  font:
+    600 21px/20px Georgia,
+    serif;
+}
+.designSelection {
+  gap: 8px;
+  padding: 12px 18px;
+}
+.designSelection select {
+  flex: 1;
+  max-width: 360px;
+}
+.designFooter {
+  grid-column: 1/-1;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--line);
+}
+.designFooter .danger {
+  font-size: 12px;
+}
+.designFooter button {
+  min-height: 38px;
+}
+@media (max-width: 900px) {
+  .designer {
+    grid-template-columns: minmax(0, 1fr) 274px;
+  }
+  .designFields {
+    padding: 14px;
+  }
+  .swatches {
+    gap: 6px;
+  }
+  .designTools {
+    padding: 9px 5px;
+    gap: 2px;
+  }
+  .designTools button {
+    font-size: 11px;
+  }
+  .panelSpace {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 740px) {
+  .designer {
+    display: flex;
+    flex-direction: column;
+  }
+  .designBar {
+    min-height: 48px;
+    padding: 6px 9px;
+    gap: 2px;
+  }
+  .designBar .switch button {
+    padding: 4px 7px;
+  }
+  .designSide {
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+  .designCanvas {
+    flex: none;
+    height: clamp(170px, 28dvh, 260px);
+  }
+  .designTools {
+    padding: 4px 5px;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .designTools button {
+    flex-direction: row;
+    min-height: 42px;
+    font-size: 11px;
+    gap: 5px;
+  }
+  .designTools svg {
+    width: 16px;
+  }
+  .designSelection {
+    padding: 7px 10px;
+    gap: 4px;
+  }
+  .designFields {
+    overflow: visible;
+  }
+  .designFooter {
+    position: sticky;
+    bottom: 0;
+    background: var(--paper);
+    padding: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    z-index: 1;
+  }
+  .designFooter small {
+    display: none;
+  }
+  .designFooter span.danger {
+    flex-basis: 100%;
+  }
+  .designFooter button {
+    font-size: 12px;
+    padding: 6px 9px;
+    min-height: 42px;
+  }
+  .designReadout {
+    left: 10px;
+    font-size: 10px;
+  }
+  .swatches {
+    max-width: 280px;
+  }
+}

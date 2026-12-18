@@ -5,6 +5,14 @@ import {
   type XY,
   type Link,
   virtualLink,
+  powerKind,
+  powerCable,
+  connectorName,
+  connectionError,
+  topologyOnly,
+  isGuest,
+  nestedHost,
+  nodeType,
   footprint,
   rackHeight,
   locationLabel,
@@ -17,6 +25,8 @@ import {
   U,
   W,
 } from './model.ts'
+import { logoFor } from './logos'
+import { Icon } from './ui'
 import { Definitions, Face, Body, Jack, Screw } from './hardware'
 export type Selection = { kind: 'device' | 'port' | 'link' | 'rack'; id: string }
 export const top = (r: Rack, d: Device) => d.outside?.y ?? 28 + (r.units - d.u - d.h + 1) * U
@@ -70,7 +80,7 @@ function Desk({
   )
 }
 function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
-  const devices = s.devices.filter((d) => d.rack === r.id && (logical || d.kind !== 'vm'))
+  const devices = s.devices.filter((d) => d.rack === r.id && (logical || !topologyOnly(d)))
   const nodes = logical ? devices.filter((d) => d.ports.length) : []
   const positions = new Map<string, XY>()
   let bottom = 0,
@@ -90,14 +100,42 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
   ]
   nodes.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))
   const rows = [0, 0, 0]
-  nodes.forEach((d, i) => {
+  const heights = new Map<string, number>()
+  const hosts = new Set(nodes.filter(nestedHost).map((d) => d.id))
+  const nested = nodes.filter((d) => isGuest(d) && hosts.has(d.meta.host))
+  const parents = nodes.filter((d) => !(isGuest(d) && hosts.has(d.meta.host)))
+  parents.forEach((d, i) => {
     const col = i % 3
     const pt = d.node || { x: 60 + col * 340, y: 55 + rows[col] }
     positions.set(d.id, pt)
-    rows[col] += networkHeight(d) + 112
-    bottom = Math.max(bottom, pt.y + networkHeight(d) + 65)
-    right = Math.max(right, pt.x + 315)
+    let height = networkHeight(d)
+    if (hosts.has(d.id))
+      for (const child of nested.filter((v) => v.meta.host === d.id)) {
+        positions.set(child.id, { x: pt.x + 12, y: pt.y + height })
+        height += networkHeight(child) + 12
+      }
+    heights.set(d.id, height)
+    rows[col] += height + 112
+    bottom = Math.max(bottom, pt.y + height + 65)
+    right = Math.max(right, pt.x + (hosts.has(d.id) ? 339 : 315))
   })
+  const noteX = right || 60
+  let noteY = 55
+  const cards = (logical ? (s.notes ?? []) : [])
+    .filter((n) => n.rack === r.id)
+    .map((n) => {
+      const target = nodes.find((d) => d.id === n.device)
+      const lines = n.text.split('\n').flatMap((line) => line.match(/.{1,31}(?:\s+|$)|.{1,31}/gu) ?? [''])
+      const shown = lines.slice(0, 6)
+      if (lines.length > 6) shown[5] = shown[5].slice(0, 29) + '…'
+      const height = 49 + shown.length * 17 + (target ? 23 : 0)
+      const pt = n.position ?? { x: noteX, y: noteY }
+      positions.set(n.id, pt)
+      if (Math.abs(pt.x - noteX) < 280) noteY = Math.max(noteY, pt.y + height + 24)
+      bottom = Math.max(bottom, pt.y + height + 45)
+      right = Math.max(right, pt.x + 315)
+      return { n, pt, height, shown, target }
+    })
   function pos(k: string) {
     const { d, i, p } = resolve(s, k)
     if (d.rack !== r.id) {
@@ -126,7 +164,10 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
       const c = s.links.find((l) => l.a === k || l.b === k)
       const far = c && resolve(s, c.a === k ? c.b : c.a)
       const lane = (far?.i || 0) % 8
-      const guide = devices.find((g) => g.kind === 'vertical' && g.x > W / 2)
+      const guide =
+        devices.find((g) => g.kind === 'vertical' && c?.via.includes(g.id)) ??
+        devices.find((g) => g.kind === 'vertical' && g.x > W / 2) ??
+        devices.find((g) => g.kind === 'vertical')
       const x = guide ? left(guide, back) + guide.w / 2 : back ? 65 : 585
       return { x, y: guide ? top(r, guide) + 20 + lane * 18 : top(r, d) + d.h * 25 }
     }
@@ -150,7 +191,10 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
     minX,
     minY,
     devices,
-    nodes,
+    nodes: [...parents, ...nested],
+    heights,
+    hosts,
+    cards,
     positions,
     pos,
     width: logical ? Math.max(650, right) : maxX - minX,
@@ -161,23 +205,42 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
 // o desenho, reservando o espaço ocupado pelas estações externas de cada lado.
 export function layout(s: State, active: Rack, logical: boolean, back: boolean, solo: boolean) {
   const room = s.racks.filter((r) => r.place === active.place)
-  const racks = logical || solo ? [active] : room
-  let edge = 0
-  const frames = racks.map((rack, i) => {
-    const local = rackLayout(s, rack, logical, back)
-    const x = i ? edge + 90 - local.minX : 0
-    edge = x + local.minX + local.width
-    return { ...local, rack, x }
+  const racks = solo ? [active] : room
+  const grouped = logical && racks.length > 1
+  const frames = racks.map((rack) => {
+    const saved = grouped ? rack.topology : undefined
+    return { ...rackLayout(s, rack, logical, back), rack, x: saved?.x ?? 0, y: saved?.y ?? 0 }
   })
+  // Na topologia, distribua os grupos sem posição em linhas. Um rack novo
+  // entra abaixo dos já organizados, sem deslocá-los ou cobrir seus títulos.
+  const fixed = grouped ? frames.filter((f) => f.rack.topology) : []
+  const columns = grouped ? Math.ceil(Math.sqrt(frames.length)) : frames.length
+  let column = 0,
+    nextX = 0
+  let rowY = fixed.length ? Math.ceil(Math.max(...fixed.map((f) => f.y + f.height))) + 158 : 0
+  let nextY = rowY
+  for (const f of frames) {
+    if (grouped && f.rack.topology) continue
+    f.x = column ? nextX - f.minX : 0
+    f.y = rowY
+    nextX = Math.ceil(f.x + f.minX + f.width) + 90
+    nextY = Math.max(nextY, rowY + Math.ceil(f.height) + 158)
+    if (++column === columns) {
+      column = 0
+      rowY = nextY
+    }
+  }
+  const edge = Math.max(...frames.map((f) => f.x + f.minX + f.width))
   const byId = new Map(frames.map((frame) => [frame.rack.id, frame]))
-  const minX = frames[0].minX
-  const minY = Math.min(racks.length > 1 ? -58 : 0, ...frames.map((f) => f.minY))
-  const bottom = Math.max(...frames.map((f) => f.minY + f.height))
+  const minX = Math.min(...frames.map((f) => f.x + f.minX))
+  const header = grouped ? 78 : racks.length > 1 ? 58 : 0
+  const minY = Math.min(...frames.map((f) => f.y + Math.min(-header, f.minY)))
+  const bottom = Math.max(...frames.map((f) => f.y + f.minY + f.height))
   const frameOf = (k: string) => byId.get(resolve(s, k).d.rack)
   function pos(k: string) {
     const frame = frameOf(k)!
     const p = frame.pos(k)
-    return { x: frame.x + p.x, y: p.y }
+    return { x: frame.x + p.x, y: frame.y + p.y }
   }
   function wire(l: Link) {
     const a = frameOf(l.a),
@@ -188,9 +251,9 @@ export function layout(s: State, active: Rack, logical: boolean, back: boolean, 
     // Uma curva entre racks usa o espaço dos dois gabinetes. Salve os pontos
     // nas coordenadas do primeiro para que também caibam na vista isolada.
     const left = across ? Math.min(a.x + a.minX, b.x + b.minX) : frame.x + frame.minX
-    const top = across ? Math.min(a.minY, b.minY) : frame.minY
+    const top = across ? Math.min(a.y + a.minY, b.y + b.minY) : frame.y + frame.minY
     const sx = across ? (Math.max(a.x + a.minX + a.width, b.x + b.minX + b.width) - left) / frame.width : 1
-    const sy = across ? (Math.max(a.minY + a.height, b.minY + b.height) - top) / frame.height : 1
+    const sy = across ? (Math.max(a.y + a.minY + a.height, b.y + b.minY + b.height) - top) / frame.height : 1
     const local = (p: XY) => ({
       x: frame.minX + (p.x - left) / sx,
       y: frame.minY + (p.y - top) / sy,
@@ -198,11 +261,15 @@ export function layout(s: State, active: Rack, logical: boolean, back: boolean, 
     const view = routeView(s, frame.rack, l, logical, back)
     const points = routePoints(l, view)?.map((p) => ({
       x: left - frame.x + (p.x - frame.minX) * sx,
-      y: top + (p.y - frame.minY) * sy,
+      y: top - frame.y + (p.y - frame.minY) * sy,
     }))
     return { frame, remote, across, local, view, points }
   }
   function at(pt: XY) {
+    if (logical)
+      return frames.findLast(
+        (f) => pt.x >= f.x && pt.x <= f.x + f.width && pt.y >= f.y - header && pt.y <= f.y + f.height,
+      )
     return frames.find(
       (f) => pt.x >= f.x + 24 && pt.x <= f.x + 626 && pt.y >= 4 && pt.y <= rackHeight(f.rack) - 4,
     )
@@ -261,13 +328,24 @@ function route(s: State, l: Link, back: boolean, logical: boolean, wire: WireLay
     dy = b.y - a.y
   if (points) return curve([a, ...points, b])
   if (logical) {
+    if (across && Math.abs(dx) > Math.abs(dy)) {
+      const mid = (a.x + b.x) / 2
+      const sag = Math.abs(dy) < 100 ? 70 : 0
+      return 'M' + [a.x, a.y] + ' C' + [mid, a.y + sag, mid, b.y + sag, b.x, b.y]
+    }
     const mid = (a.y + b.y) / 2
     if (Math.abs(dy) < 100)
       return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + 125, b.x, b.y + 125, b.x, b.y].join(' ')
     return 'M' + a.x + ' ' + a.y + ' C' + [a.x, mid, b.x, mid, b.x, b.y].join(' ')
   }
   const offset = ((resolve(s, l.a).i % 6) - 2.5) * 3
-  const manual = l.via.map((v) => devices.find((d) => d.id === v)).filter((d): d is Device => !!d)
+  const crossing = [l.a, l.b].some((k) => {
+    const { d, p } = resolve(s, k)
+    return !d.outside && p.rear !== back
+  })
+  const manual = l.via
+    .map((v) => devices.find((d) => d.id === v))
+    .filter((d): d is Device => !!d && !(crossing && d.kind === 'vertical'))
   if (manual.length)
     return curve([
       a,
@@ -391,9 +469,47 @@ function route(s: State, l: Link, back: boolean, logical: boolean, wire: WireLay
   const sag = Math.max(35, Math.min(Math.abs(dx) * 0.37 + 36, 90)) + offset
   return 'M' + a.x + ' ' + a.y + ' C' + [a.x, a.y + sag, b.x, b.y + sag, b.x, b.y].join(' ')
 }
+function PowerJacket({
+  path,
+  width,
+  color,
+  focus = false,
+}: {
+  path: string
+  width: number
+  color: string
+  focus?: boolean
+}) {
+  return (
+    <g data-jacket="power" pointerEvents="none" fill="none" strokeLinecap="round">
+      <path d={path} stroke={focus ? '#ffbe39' : '#8c94a1'} strokeWidth={width + (focus ? 4 : 1.6)} />
+      <path d={path} stroke={color} strokeWidth={width} />
+      <path
+        d={path}
+        stroke="#edeff5"
+        strokeOpacity=".34"
+        strokeWidth={width * 0.2}
+        transform="translate(-.6 -1)"
+      />
+      <path d={path} stroke="#ffbf42" strokeWidth={width} strokeDasharray="2 5 2 40" strokeLinecap="butt" />
+    </g>
+  )
+}
+function PowerPlug({ pt }: { pt: XY }) {
+  return (
+    <g transform={'translate(' + pt.x + ' ' + pt.y + ')'} strokeLinejoin="round">
+      <rect x="-8" y="-7" width="16" height="14" rx="3.5" fill="#181d25" stroke="#ffbf42" strokeWidth="1.3" />
+      <path d="M1 -5 -4 1H-1L-2 5 4 -1H1Z" fill="#ffce62" />
+    </g>
+  )
+}
 export type Replug = { from: string; end: XY; target: string; error: string }
 export type CanvasProps = {
   geo: ReturnType<typeof layout>
+  fixedView?: string
+  connecting?: string
+  passing?: string
+  highlightGuides?: boolean
   replug?: Replug
   editable: boolean
   s: State
@@ -405,13 +521,17 @@ export type CanvasProps = {
   labels: boolean
   ghost?: Device
   valid?: boolean
-  drag?: { start: XY; end: XY }
+  drag?: { start: XY; end: XY; target: string; error: string }
   svgRef: React.RefObject<SVGSVGElement | null>
   zoom: number
   pan: XY
 }
 export function Drawing({
   geo,
+  fixedView,
+  connecting,
+  passing,
+  highlightGuides,
   replug,
   editable,
   s,
@@ -429,7 +549,7 @@ export function Drawing({
   pan,
 }: CanvasProps) {
   const { devices, frames, pos } = geo
-  const { nodes, positions } = frames[0]
+  const activePower = connecting && powerKind(resolve(s, connecting).p)
   const room = s.places.find((p) => p.id === r.place)!
   const cables = s.links.filter(
     (l) =>
@@ -452,7 +572,7 @@ export function Drawing({
     <svg
       id="diagram"
       ref={svgRef}
-      viewBox={[geo.minX, geo.minY, geo.width, geo.height].join(' ')}
+      viewBox={fixedView || [geo.minX, geo.minY, geo.width, geo.height].join(' ')}
       xmlns="http://www.w3.org/2000/svg"
       style={{ transform: 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')' }}
       fontFamily="Arial, sans-serif"
@@ -620,6 +740,7 @@ export function Drawing({
                 <g
                   key={d.id}
                   data-device={d.id}
+                  data-guide={d.kind === 'vertical' ? d.id : undefined}
                   transform={'translate(' + left(d, back) + ' ' + top(cabinet, d) + ')'}
                   className="hardware"
                 >
@@ -628,6 +749,35 @@ export function Drawing({
                     <Desk d={d} lit={lit} found={found} back={back} />
                   ) : (
                     <Face d={d} rear={back} lit={lit} focus={found} />
+                  )}
+                  {d.kind === 'vertical' && highlightGuides && (!passing || passing === d.id) && (
+                    <g pointerEvents="none">
+                      <rect
+                        width={d.w}
+                        height={d.h * U}
+                        fill="#25c9ff"
+                        fillOpacity=".28"
+                        stroke="#50dcff"
+                        strokeDasharray={passing ? undefined : '7 4'}
+                        strokeWidth="3"
+                        rx="4"
+                      />
+                      <circle
+                        cx={d.w / 2}
+                        cy={(d.h * U) / 2}
+                        r="10"
+                        fill="#065896"
+                        stroke="#73e9ff"
+                        strokeWidth="2"
+                      />
+                      <path
+                        transform={'translate(' + d.w / 2 + ' ' + (d.h * U) / 2 + ')'}
+                        d="M-5 0H5M0 -5L5 0L0 5"
+                        stroke="white"
+                        fill="none"
+                        strokeWidth="2"
+                      />
+                    </g>
                   )}
                   <rect
                     className="outline"
@@ -645,70 +795,178 @@ export function Drawing({
           )
         })}
       {logical &&
-        nodes
-          .filter((d) => d.kind === 'vm')
-          .map((d) => {
-            const h = positions.get(d.meta.host)!,
-              p = positions.get(d.id)!
-            return (
-              <path
-                key={d.id}
-                d={'M' + (h.x + 130) + ' ' + (h.y + 22) + ' L' + (p.x + 130) + ' ' + (p.y + 22)}
-                stroke="#627db3"
-                strokeDasharray="6 5"
-                strokeWidth="2.5"
-              />
-            )
-          })}
-      {logical &&
-        nodes.map((d) => {
-          const pt = positions.get(d.id)!
+        frames.map(({ rack, x, y, width, height, nodes, positions, heights, hosts, cards }) => {
+          const active = r.id === rack.id
+          const title = rackTitle(rack)
           return (
-            <g
-              key={d.id}
-              data-device={d.id}
-              className="hardware"
-              transform={'translate(' + pt.x + ' ' + pt.y + ')'}
-            >
-              <rect x="1" y="4" width="260" height={networkHeight(d)} rx="10" fill="#33415518" />
-              <rect
-                className="outline"
-                width="260"
-                height={networkHeight(d)}
-                rx="10"
-                fill="#fff"
-                stroke={sel.id === d.id ? '#1761f5' : '#bcc9db'}
-                strokeWidth="2"
-              />
-              <text x="13" y="21" fontSize="16" fontWeight="bold" fill="#162438">
-                {d.name.slice(0, 23)}
-              </text>
-              <text x="13" y="39" fontSize="12" fill="#637289">
-                {(d.kind === 'vm'
-                  ? 'VM / ' + nodes.find((h) => h.id === d.meta.host)?.name.slice(0, 14)
-                  : locationLabel(d)) +
-                  '   ·   ' +
-                  (d.meta.extension
-                    ? 'Ramal ' + d.meta.extension
-                    : d.meta.ip || d.brand || d.ports.length + (d.ports.length === 1 ? ' porta' : ' portas'))}
-              </text>
-              {d.ports.map((p, i) => (
-                <Jack
-                  key={i}
-                  k={endpoint(d, i)}
-                  p={{ ...p, x: 20 + (i % 12) * 20, y: 60 + Math.floor(i / 12) * 21 }}
-                  on={lit[endpoint(d, i)]}
-                  selected={found.has(endpoint(d, i))}
-                />
-              ))}
+            <g key={rack.id} data-rack={rack.id} transform={'translate(' + x + ' ' + y + ')'}>
+              {frames.length > 1 && (
+                <>
+                  <rect
+                    x="3"
+                    y="-73"
+                    width={width - 6}
+                    height={height + 70}
+                    rx="19"
+                    fill="#7497c3"
+                    fillOpacity=".07"
+                    stroke={active ? '#1caeff' : '#8299b5'}
+                    strokeWidth={active ? 4 : 2}
+                  />
+                  <g className="topologyHeading" data-movable={editable || undefined}>
+                    <title>
+                      {title + ' · ' + room.room + (editable ? ' · Arraste para mover o rack' : '')}
+                    </title>
+                    <rect
+                      x="5"
+                      y="-71"
+                      width={width - 10}
+                      height="68"
+                      rx="16"
+                      fill={active ? '#164893' : '#24354a'}
+                    />
+                    {editable &&
+                      [25, 36].flatMap((cx) =>
+                        [-48, -37, -26].map((cy) => (
+                          <circle key={cx + '-' + cy} cx={cx} cy={cy} r="3.1" fill="#b7d8ff" />
+                        )),
+                      )}
+                    <text
+                      x={editable ? 57 : 25}
+                      y="-28"
+                      fontSize="26"
+                      fontWeight="bold"
+                      fill="#f8fbff"
+                      textLength={title.length * 15 > width - 245 ? width - 245 : undefined}
+                      lengthAdjust="spacingAndGlyphs"
+                    >
+                      {title}
+                    </text>
+                    <text x={width - 26} y="-29" textAnchor="end" fontSize="22" fill="#cce2ff">
+                      {rack.units + 'U · ' + nodes.length + (nodes.length === 1 ? ' nó' : ' nós')}
+                    </text>
+                  </g>
+                </>
+              )}
+              {nodes
+                .filter((d) => isGuest(d) && !hosts.has(d.meta.host))
+                .map((d) => {
+                  const h = positions.get(d.meta.host)!,
+                    p = positions.get(d.id)!
+                  return (
+                    <path
+                      key={d.id}
+                      d={'M' + (h.x + 130) + ' ' + (h.y + 22) + ' L' + (p.x + 130) + ' ' + (p.y + 22)}
+                      stroke="#627db3"
+                      strokeDasharray="6 5"
+                      strokeWidth="2.5"
+                    />
+                  )
+                })}
+              {cards.map(({ n, pt, target }) => {
+                const end = target && positions.get(target.id)
+                return (
+                  end && (
+                    <line
+                      key={n.id}
+                      pointerEvents="none"
+                      x1={pt.x + 130}
+                      y1={pt.y + 25}
+                      x2={end.x + 130}
+                      y2={end.y + 20}
+                      stroke={n.color}
+                      strokeWidth="2"
+                      strokeDasharray="5 5"
+                    />
+                  )
+                )
+              })}
+              {nodes.map((d) => {
+                const pt = positions.get(d.id)!
+                const host = hosts.has(d.id)
+                const nodeWidth = host ? 284 : 260
+                const nodeHeight = heights.get(d.id) ?? networkHeight(d)
+                const logo = logoFor(d)
+                const type = (topologyOnly(d) || host) && nodeType(d.kind)
+                const accent = host ? '#bd5b12' : isGuest(d) ? '#7451ba' : '#2463ed'
+                return (
+                  <g
+                    key={d.id}
+                    data-device={d.id}
+                    className="hardware"
+                    transform={'translate(' + pt.x + ' ' + pt.y + ')'}
+                  >
+                    <rect x="1" y="4" width={nodeWidth} height={nodeHeight} rx="10" fill="#33415518" />
+                    <rect
+                      className="outline"
+                      width={nodeWidth}
+                      height={nodeHeight}
+                      rx="10"
+                      fill={host ? (d.kind === 'proxmox' ? '#fff5e9' : '#e7f6fc') : '#fff'}
+                      stroke={
+                        sel.id === d.id
+                          ? '#1761f5'
+                          : host
+                            ? d.kind === 'proxmox'
+                              ? '#eeaf71'
+                              : '#6ab6ce'
+                            : '#bcc9db'
+                      }
+                      strokeWidth="2"
+                    />
+                    {logo ? (
+                      <image data-logo={logo[0]} x="12" y="10" width="26" height="26" href={logo[1]}>
+                        <title>{logo[0]}</title>
+                      </image>
+                    ) : (
+                      type && (
+                        <g transform="translate(12 8)" color={accent}>
+                          <Icon name={type[2]} size={17} />
+                        </g>
+                      )
+                    )}
+                    <text
+                      x={logo ? 47 : type ? 34 : 13}
+                      y="21"
+                      fontSize="16"
+                      fontWeight="bold"
+                      fill="#162438"
+                    >
+                      {d.name.slice(0, logo ? 20 : type ? 21 : 23)}
+                    </text>
+                    <text x={logo ? 47 : 13} y="39" fontSize="12" fill="#637289">
+                      {(isGuest(d) && !hosts.has(d.meta.host)
+                        ? locationLabel(d) +
+                          ' / ' +
+                          nodes.find((h) => h.id === d.meta.host)?.name.slice(0, 14)
+                        : locationLabel(d)) +
+                        '   ·   ' +
+                        (d.meta.extension
+                          ? 'Ramal ' + d.meta.extension
+                          : d.meta.ip ||
+                            d.brand ||
+                            d.ports.length + (d.ports.length === 1 ? ' porta' : ' portas'))}
+                    </text>
+                    {d.ports.map((p, i) => (
+                      <Jack
+                        key={i}
+                        k={endpoint(d, i)}
+                        p={{ ...p, x: 20 + (i % 12) * 20, y: 60 + Math.floor(i / 12) * 21 }}
+                        on={lit[endpoint(d, i)]}
+                        selected={found.has(endpoint(d, i))}
+                      />
+                    ))}
+                  </g>
+                )
+              })}
+              {!nodes.length && !cards.length && (
+                <text x="325" y="220" fill="#8191a9" fontSize="16" textAnchor="middle">
+                  Adicione ao rack um equipamento com portas
+                </text>
+              )}
             </g>
           )
         })}
-      {logical && !nodes.length && (
-        <text x="325" y="220" fill="#8191a9" fontSize="16" textAnchor="middle">
-          Adicione ao rack um equipamento com portas
-        </text>
-      )}
       {visible &&
         ordered.map((l) => {
           // Só a extremidade visual acompanha o ponteiro. Os alvos continuam nas portas reais.
@@ -717,13 +975,14 @@ export function Drawing({
           const previewPos = (k: string) => {
             if (remote === k) return frame.pos(k)
             const p = replug?.from === k ? replug.end : pos(k)
-            return { x: p.x - frame.x, y: p.y }
+            return { x: p.x - frame.x, y: p.y - frame.y }
           }
           const focus = wires.has(l.id),
             a = previewPos(l.a),
             b = previewPos(l.b),
             color = lit[l.a],
-            w = (logical ? 3 : l.width) + (focus ? 1 : 0)
+            power = powerCable(s, l),
+            w = (logical ? (power ? 5 : 3) : l.width) + (focus ? 1 : 0)
           const path = route(s, l, back, logical, wire, a, b)
           const rackName = remote ? rackTitle(s.racks.find((a) => a.id === resolve(s, remote).d.rack)!) : ''
           const center = points?.length
@@ -734,30 +993,42 @@ export function Drawing({
             <g
               key={l.id}
               data-link={l.id}
-              transform={'translate(' + frame.x + ' 0)'}
+              data-power={power}
+              transform={'translate(' + frame.x + ' ' + frame.y + ')'}
               opacity={wires.size && !focus ? 0.14 : 1}
               className="wire"
-              strokeDasharray={virtualLink(s, l) ? '7 5' : undefined}
+              strokeDasharray={!power && virtualLink(s, l) ? '7 5' : undefined}
               fill="none"
               strokeLinecap="round"
               strokeLinejoin="round"
             >
-              <title>{l.tag + ' · ' + (l.demo ? 'Ilustrativo' : 'Documentado')}</title>
-              <path
-                d={path}
-                stroke={focus ? '#56dcff' : '#050913'}
-                strokeOpacity={focus ? 0.9 : 0.45}
-                strokeWidth={w + (focus ? 5 : 2.5)}
-                transform="translate(0 1.5)"
-              />
-              <path d={path} stroke={color} strokeWidth={w} />
-              <path
-                d={path}
-                stroke="#fff"
-                strokeOpacity=".37"
-                strokeWidth={w * 0.24}
-                transform="translate(-.6 -.9)"
-              />
+              <title>
+                {(power ? 'Energia ' + power + ' · ' : '') +
+                  l.tag +
+                  ' · ' +
+                  (l.demo ? 'Ilustrativo' : 'Documentado')}
+              </title>
+              {power ? (
+                <PowerJacket path={path} width={w} color={color} focus={focus} />
+              ) : (
+                <>
+                  <path
+                    d={path}
+                    stroke={focus ? '#56dcff' : '#050913'}
+                    strokeOpacity={focus ? 0.9 : 0.45}
+                    strokeWidth={w + (focus ? 5 : 2.5)}
+                    transform="translate(0 1.5)"
+                  />
+                  <path d={path} stroke={color} strokeWidth={w} />
+                  <path
+                    d={path}
+                    stroke="#fff"
+                    strokeOpacity=".37"
+                    strokeWidth={w * 0.24}
+                    transform="translate(-.6 -.9)"
+                  />
+                </>
+              )}
               {points?.length ? (
                 segments([a, ...points, b]).map(({ start, cubic }, i) => (
                   <path
@@ -781,8 +1052,14 @@ export function Drawing({
               )}
               {[a, b].map((p, i) => (
                 <g key={i} data-port={i ? l.b : l.a}>
-                  <circle cx={p.x} cy={p.y} r={5.4} fill={color} stroke="#c8e2f8" strokeWidth="1.2" />
-                  <circle cx={p.x - 1} cy={p.y - 1.5} r="2" fill="#ffffff77" />
+                  {power ? (
+                    <PowerPlug pt={p} />
+                  ) : (
+                    <>
+                      <circle cx={p.x} cy={p.y} r={5.4} fill={color} stroke="#c8e2f8" strokeWidth="1.2" />
+                      <circle cx={p.x - 1} cy={p.y - 1.5} r="2" fill="#ffffff77" />
+                    </>
+                  )}
                 </g>
               ))}
               {remote && (
@@ -810,8 +1087,8 @@ export function Drawing({
                     width={labelWidth}
                     height="20"
                     rx="4"
-                    fill="#fff"
-                    stroke="#9aa2ae"
+                    fill={power ? '#ffcc63' : '#fff'}
+                    stroke={power ? '#7f510e' : '#9aa2ae'}
                   />
                   <text y="4" fontWeight="bold" fontSize="11" textAnchor="middle" fill="#101927">
                     {l.tag.slice(0, 21)}
@@ -821,20 +1098,45 @@ export function Drawing({
             </g>
           )
         })}
+      {logical &&
+        frames.flatMap(({ x, y, cards }) =>
+          cards.map(({ n, pt, height, shown, target }) => (
+            <g key={n.id} data-note={n.id} transform={'translate(' + (x + pt.x) + ' ' + (y + pt.y) + ')'}>
+              <title>{n.title + ' · ' + n.text}</title>
+              <rect y="4" width="260" height={height} rx="10" fill="#33415518" />
+              <rect width="260" height={height} rx="10" fill="white" stroke={n.color} />
+              <rect width="260" height={height} rx="10" fill={n.color} fillOpacity=".09" />
+              <rect x="14" y="15" width="5" height="16" fill={n.color} rx="2" />
+              <text x="27" y="28" fontSize="15" fontWeight="bold" fill="#192337">
+                {n.title.length > 23 ? n.title.slice(0, 22) + '…' : n.title}
+              </text>
+              {shown.map((line, i) => (
+                <text key={i} x="15" y={50 + i * 17} fontSize="13" fill="#36455c">
+                  {line}
+                </text>
+              ))}
+              {target && (
+                <text x="15" y={height - 14} fontSize="12" fontWeight="bold" fill="#53647c">
+                  {'↳ ' + target.name.slice(0, 30)}
+                </text>
+              )}
+            </g>
+          )),
+        )}
       {devices.flatMap((d) =>
         d.ports.map((p, i) => {
           if (!logical && !d.outside && p.rear !== back) return null
           const k = endpoint(d, i),
             pt = pos(k)
           const movingEnd = editable && visible && lit[k]
-          const hovered = replug?.target === k
-          const feedback = replug?.error ? '#f43f5e' : '#10d88b'
+          const hovered = (replug || drag)?.target === k && replug?.from !== k
+          const feedback = (replug || drag)?.error ? '#ff5266' : '#19ef9c'
           const tagWidth = Math.min(210, Math.max(54, p.label.length * 6.2 + 12))
           const tag =
             p.label !== String(i + 1).padStart(2, '0') && p.label !== String((i % 24) + 1).padStart(2, '0')
           return (
             <g key={k}>
-              {((labels && tag) || (replug ? hovered : sel.id === k)) && (
+              {!hovered && ((labels && tag) || (!replug && sel.id === k)) && (
                 <g pointerEvents="none" transform={'translate(' + pt.x + ' ' + (pt.y - 19) + ')'}>
                   <rect
                     x={-tagWidth / 2}
@@ -850,22 +1152,49 @@ export function Drawing({
                   </text>
                 </g>
               )}
-              {hovered && (
+              {activePower && powerKind(p) && !connectionError(s, connecting!, k) && (
                 <rect
                   pointerEvents="none"
-                  x={pt.x - 10}
-                  y={pt.y - 9}
-                  width="20"
-                  height="18"
+                  x={pt.x - 11}
+                  y={pt.y - 10}
+                  width="22"
+                  height="20"
+                  fill="#ffbd3526"
+                  stroke="#ffc145"
+                  strokeWidth="2"
                   rx="3"
-                  fill={feedback}
-                  fillOpacity=".26"
-                  stroke={feedback}
-                  strokeWidth="2.5"
                 />
+              )}
+              {hovered && (
+                <g data-drop={(replug || drag)?.error ? 'invalid' : 'ready'} pointerEvents="none">
+                  <rect
+                    x={pt.x - 13}
+                    y={pt.y - 12}
+                    width="26"
+                    height="24"
+                    rx="5"
+                    stroke="#0b1627"
+                    strokeWidth="4"
+                    fill="none"
+                  />
+                  <rect
+                    pointerEvents="none"
+                    x={pt.x - 12}
+                    y={pt.y - 11}
+                    width="24"
+                    height="22"
+                    rx="4"
+                    fill={feedback}
+                    fillOpacity=".26"
+                    stroke={feedback}
+                    strokeWidth="3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
               )}
               <rect
                 data-port={k}
+                data-power={powerKind(p)}
                 x={pt.x - 8}
                 y={pt.y - 7}
                 width="16"
@@ -879,7 +1208,7 @@ export function Drawing({
                     ' · ' +
                     p.label +
                     ' · ' +
-                    p.kind +
+                    connectorName(p.kind) +
                     (p.rear ? ' · Traseira' : '') +
                     (movingEnd ? ' · Arraste a ponta para outra porta livre' : '')}
                 </title>
@@ -895,7 +1224,7 @@ export function Drawing({
             key={i}
             data-link={selected!.id}
             data-bend={i}
-            transform={'translate(' + (p.x + activeWire.frame.x) + ' ' + p.y + ')'}
+            transform={'translate(' + (p.x + activeWire.frame.x) + ' ' + (p.y + activeWire.frame.y) + ')'}
           >
             <title>Arraste para mover · Duplo clique para remover</title>
             <circle r="11" fill="transparent" />
@@ -915,15 +1244,25 @@ export function Drawing({
           pointerEvents="none"
         />
       )}
-      {drag && (
-        <path
-          d={curve([drag.start, { x: drag.start.x, y: drag.start.y + 32 }, drag.end])}
-          fill="none"
-          stroke="#359bff"
-          strokeWidth="5"
-          pointerEvents="none"
-        />
-      )}
+      {drag &&
+        (activePower ? (
+          <g pointerEvents="none">
+            <PowerJacket
+              path={curve([drag.start, { x: drag.start.x, y: drag.start.y + 32 }, drag.end])}
+              width={7}
+              color="#202633"
+            />
+            <PowerPlug pt={drag.end} />
+          </g>
+        ) : (
+          <path
+            d={curve([drag.start, { x: drag.start.x, y: drag.start.y + 32 }, drag.end])}
+            fill="none"
+            stroke={drag.target ? (drag.error ? '#ef475c' : '#18d78e') : '#359bff'}
+            strokeWidth="5"
+            pointerEvents="none"
+          />
+        ))}
     </svg>
   )
 }

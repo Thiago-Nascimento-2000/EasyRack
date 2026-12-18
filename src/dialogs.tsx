@@ -1,32 +1,29 @@
+import { NewNode, Notes, EditNote } from './nodes'
 import { OwnAccount } from './admin'
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import { type InspectorProps, rackSel } from './inspector'
 import { Icon, Button as B, Field, Modal, type ProjectData, errMsg } from './ui'
 import {
-  type Template,
-  type Port,
   type State,
   type Place,
   type Rack,
   rackTitle,
   type Device,
   guest,
+  isGuest,
+  powerCable,
   hostKinds,
   locationOf,
   id,
-  W,
-  U,
-  types,
   locationLabel,
-  makePort,
-  make,
   describe,
   endpoint,
   resolve,
   removeDevice,
   validate,
 } from './model.ts'
-import { Face, Thumbnail } from './hardware'
+import { Thumbnail } from './hardware'
+import { Designer } from './designer'
 import { sticker, assetUrl, download, diagram, workbook } from './output'
 type Props = InspectorProps & {
   onGuest: (key: string) => void
@@ -40,6 +37,10 @@ type Props = InspectorProps & {
   logout: () => void
 }
 const names: Record<string, string> = {
+  node: 'Novo nó',
+  notes: 'Anotações',
+  note: 'Anotação',
+  annotate: 'Anotação',
   vm: 'Nova máquina virtual',
   new: 'Novo rack',
   rack: 'Configurar rack',
@@ -47,6 +48,8 @@ const names: Record<string, string> = {
   place: 'Novo ambiente',
   sites: 'Locais',
   custom: 'Novo equipamento',
+  template: 'Editar modelo',
+  panel: 'Editar painel do equipamento',
   maintenance: 'Registro de manutenção',
   label: 'Etiqueta de identificação',
   export: 'Exportar',
@@ -147,12 +150,17 @@ export function Dialogs(pr: Props) {
     <Modal
       name={head}
       close={close}
-      wide={['inventory', 'custom', 'links', 'class', 'search'].includes(mode)}
+      wide={['node', 'inventory', 'custom', 'links', 'class', 'search'].includes(mode)}
     >
       {error && (
         <p className="danger" role="alert">
           {error}
         </p>
+      )}
+      {mode === 'node' && write && <NewNode {...pr} param={param} />}
+      {mode === 'notes' && <Notes {...pr} />}
+      {(mode === 'note' || mode === 'annotate') && (
+        <EditNote {...pr} attached={mode === 'annotate'} param={param} />
       )}
       {mode === 'vm' &&
         (hosts.length ? (
@@ -160,7 +168,11 @@ export function Dialogs(pr: Props) {
             onSubmit={(e) => {
               e.preventDefault()
               const f = new FormData(e.currentTarget),
-                vm = guest(hosts.find((h) => h.id === host)!, String(f.get('vm')), Number(f.get('nics')))
+                vm = guest(
+                  hosts.find((h) => h.id === host)!,
+                  String(f.get('vm')),
+                  Number(f.get('nics')),
+                )
               vm.meta.ip = String(f.get('ip'))
               vm.meta.vlan = String(f.get('vlan'))
               if (change('Cadastrar VM ' + vm.name, (x) => x.devices.push(vm))) {
@@ -202,7 +214,14 @@ export function Dialogs(pr: Props) {
             <B text="Voltar à biblioteca" onClick={close} />
           </>
         ))}
-      {mode === 'custom' && <Custom {...pr} />}
+      {write && ['custom', 'template', 'panel'].includes(mode) && (
+        <Designer
+          {...{ s, change, close, notify }}
+          device={mode === 'panel' ? d : undefined}
+          index={mode === 'template' ? Number(param) : undefined}
+          source={mode === 'template' ? s.custom[Number(param)] : undefined}
+        />
+      )}
       {(mode === 'racks' || mode === 'sites') && (
         <>
           <div className="line">
@@ -342,14 +361,19 @@ export function Dialogs(pr: Props) {
                 disabled={s.racks.length === 1}
                 className="danger"
                 text="Excluir"
-                onClick={() => {
+                onClick={async () => {
                   if (
-                    confirm('Excluir o rack, seus equipamentos e conexões?') &&
+                    (await pr.ask(
+                      'Excluir ' + r.name + '?',
+                      'Os equipamentos, as conexões e as anotações deste rack também serão removidos.',
+                      'Excluir rack',
+                    )) &&
                     change('Excluir ' + r.name, (x) => {
                       x.devices
                         .filter((a) => a.rack === r.id)
-                        .sort((a, b) => Number(b.kind === 'vm') - Number(a.kind === 'vm'))
+                        .sort((a, b) => Number(isGuest(b)) - Number(isGuest(a)))
                         .forEach((a) => removeDevice(x, a.id))
+                      if (x.notes) x.notes = x.notes.filter((n) => n.rack !== r.id)
                       x.racks = x.racks.filter((a) => a.id !== r.id)
                     })
                   ) {
@@ -372,8 +396,13 @@ export function Dialogs(pr: Props) {
                 if (
                   change((mode === 'new' ? 'Criar ' : 'Atualizar ') + rackTitle(rack), (x) => {
                     const saved = { ...rack, name: rack.name.trim(), label: rack.label?.trim() }
+                    if (saved.place !== r.place) delete saved.topology
                     if (mode === 'new') x.racks.push(saved)
-                    else Object.assign(x.racks.find((v) => v.id === r.id)!, saved)
+                    else
+                      Object.assign(
+                        x.racks.find((v) => v.id === r.id)!,
+                        saved,
+                      )
                   })
                 ) {
                   jump(rack.id)
@@ -454,7 +483,11 @@ export function Dialogs(pr: Props) {
               <B
                 icon="Trash2"
                 label="Excluir classe sem conexões"
-                disabled={cats.length === 1 || s.links.some((l) => l.category === c.id)}
+                disabled={
+                  c.power ||
+                  cats.filter((v) => !v.power).length === 1 ||
+                  s.links.some((l) => l.category === c.id)
+                }
                 onClick={() => setCats(cats.filter((v) => v.id !== c.id))}
               />
             </div>
@@ -527,8 +560,8 @@ export function Dialogs(pr: Props) {
                   </div>
                   <small>
                     {rackTitle(s.racks.find((v) => v.id === a.rack)!)} ·{' '}
-                    {a.kind === 'vm'
-                      ? 'VM em ' + s.devices.find((h) => h.id === a.meta.host)?.name
+                    {isGuest(a)
+                      ? locationLabel(a) + ' em ' + s.devices.find((h) => h.id === a.meta.host)?.name
                       : locationLabel(a)}
                   </small>
                   <Icon name="ChevronRight" />
@@ -564,6 +597,7 @@ export function Dialogs(pr: Props) {
                     className="dot"
                     style={{ background: l.tint || s.categories.find((c) => c.id === l.category)?.color }}
                   />
+                  {powerCable(s, l) && <Icon name="Zap" />}
                   <b>{l.tag}</b>
                   <span>
                     {locationOf(s, l.a)} → {locationOf(s, l.b)}
@@ -713,8 +747,15 @@ export function Dialogs(pr: Props) {
                     run(async () => {
                       const v = validate(JSON.parse(await f.text()))
                       if (
-                        confirm('Substituir todos os racks e conexões pela cópia?') &&
-                        change('Restaurar projeto', (x) => Object.assign(x, v))
+                        (await pr.ask(
+                          'Restaurar projeto?',
+                          'O arquivo ' + f.name + ' substituirá os racks, as conexões e as anotações atuais.',
+                          'Restaurar',
+                        )) &&
+                        change('Restaurar projeto', (x) => {
+                          delete x.notes
+                          Object.assign(x, v)
+                        })
                       ) {
                         jump(v.racks[0].id)
                         close()
@@ -742,6 +783,7 @@ export function Dialogs(pr: Props) {
             ['Criar conexão', 'Arraste entre portas'],
             ['Trocar de porta', 'Arraste a ponta do cabo até uma porta livre'],
             ['Rota manual', 'Arraste o cabo'],
+            ['Limpar curvas', 'Duplo clique no cabo'],
             ['Remover ponto de rota', 'Duplo clique no ponto'],
           ].map(([k, v]) => (
             <div key={k}>
@@ -770,118 +812,5 @@ export function Dialogs(pr: Props) {
         </>
       )}
     </Modal>
-  )
-}
-function Custom({ change, close, notify }: Props) {
-  const [t, set] = useState<Template>(make('Equipamento personalizado', 'custom', 8)),
-    [index, pick] = useState(0)
-  const p = t.ports[index],
-    ref = useRef<SVGSVGElement>(null)
-  function resize(n: number, w = t.w, h = t.h) {
-    w = Math.min(W, Math.max(18, w))
-    h = Math.min(100, Math.max(1, Math.round(h)))
-    const cols = Math.max(1, Math.floor(w / 20))
-    const rows = Math.ceil(n / cols)
-    if (rows * 17 > h * U) return notify('Aumente as dimensões para acomodar as portas')
-    pick(0)
-    set({
-      ...t,
-      w,
-      h,
-      ports: Array.from({ length: Math.min(96, Math.max(0, n)) }, (_, i) =>
-        makePort(
-          i,
-          (((i % cols) + 0.5) * w) / cols,
-          ((Math.floor(i / cols) + 0.5) * h * U) / rows,
-          t.ports[i]?.kind || 'RJ45',
-          t.ports[i]?.rear,
-        ),
-      ),
-    })
-  }
-  const edit = (values: Partial<Port>) =>
-    set({ ...t, ports: t.ports.map((a, i) => (i === index ? { ...a, ...values } : a)) })
-  return (
-    <>
-      <div className="fields">
-        <label>
-          Nome
-          <input value={t.name} onChange={(e) => set({ ...t, name: e.target.value })} />
-        </label>
-        <label>
-          Acabamento
-          <input type="color" value={t.color} onChange={(e) => set({ ...t, color: e.target.value })} />
-        </label>
-        <Field type="number" label="Altura (U)" value={t.h} onSave={(v) => resize(t.ports.length, t.w, +v)} />
-        <Field
-          type="number"
-          label="Largura (540 = 19″)"
-          value={t.w}
-          onSave={(v) => resize(t.ports.length, +v)}
-        />
-        <Field type="number" label="Quantidade de portas" value={t.ports.length} onSave={(v) => resize(+v)} />
-        <Field
-          label="Tipo padrão"
-          value={t.ports[0]?.kind}
-          options={types}
-          onSave={(kind) => set({ ...t, ports: t.ports.map((a) => ({ ...a, kind })) })}
-        />
-      </div>
-      <svg
-        className="preview"
-        ref={ref}
-        viewBox={'0 0 ' + t.w + ' ' + t.h * 50}
-        onClick={(e) => {
-          const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(ref.current!.getScreenCTM()!.inverse())
-          if (p && q.x >= 0 && q.x <= t.w && q.y >= 0 && q.y <= t.h * 50)
-            edit({ x: Math.round(p.rear ? t.w - q.x : q.x), y: Math.round(q.y) })
-        }}
-      >
-        <Face d={t} rear={p?.rear} />
-        {p && (
-          <circle
-            cx={p.rear ? t.w - p.x : p.x}
-            cy={p.y}
-            r="10"
-            fill="none"
-            stroke="#00d9ff"
-            strokeWidth="1.8"
-          />
-        )}
-      </svg>
-      {p && (
-        <>
-          <small>Selecione uma porta e clique no desenho para reposicioná-la.</small>
-          <div className="fields">
-            <Field
-              label="Porta"
-              options={t.ports.map((a, i) => [String(i), String(i + 1)])}
-              value={index}
-              onSave={(v) => pick(+v)}
-            />
-            <Field label="Identificação" value={p.label} onSave={(label) => edit({ label })} />
-            <Field label="Tipo" value={p.kind} options={types} onSave={(kind) => edit({ kind })} />
-            <Field
-              label="Face"
-              options={['Frente', 'Traseira']}
-              value={p.rear ? 'Traseira' : 'Frente'}
-              onSave={(v) => edit({ rear: v === 'Traseira' })}
-            />
-            <Field label="X" value={p.x} onSave={(v) => edit({ x: +v })} />
-            <Field label="Y" value={p.y} onSave={(v) => edit({ y: +v })} />
-          </div>
-        </>
-      )}
-      <B
-        primary
-        text="Adicionar à biblioteca"
-        onClick={() => {
-          if (change('Criar modelo ' + t.name, (x) => x.custom.push(t))) {
-            close()
-            notify('Modelo adicionado a Personalizados')
-          }
-        }}
-      />
-    </>
   )
 }

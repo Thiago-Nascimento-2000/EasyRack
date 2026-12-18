@@ -1,4 +1,6 @@
-import { type Port, type Template, type Device, endpoint, U, W } from './model.ts'
+import { logoFor } from './logos'
+import { bounds, caption, contrast, radioPorts } from './panel'
+import { powerKind, connectorName, type Port, type Template, type Device, endpoint, U, W } from './model.ts'
 const range = (n: number) => Array.from({ length: n }, (_, i) => i)
 export function Definitions() {
   const gradients: Record<string, string[]> = {
@@ -74,55 +76,122 @@ export function Jack({
   mini?: boolean
   scale?: number
 }) {
-  const round = ['BNC', 'Energia'].includes(p.kind)
+  const round = ['BNC', 'DC', 'Saída DC'].includes(p.kind)
+  const radio = radioPorts.includes(p.kind)
   return (
     <g
       transform={'translate(' + p.x + ' ' + p.y + ') scale(' + scale + ')'}
       className={mini ? '' : 'jack'}
       data-port={k || undefined}
     >
-      <title>{p.label + ' · ' + p.kind + (p.rear ? ' · traseira' : '')}</title>
-      <rect
-        x="-8.6"
-        y="-7.7"
-        width="17.2"
-        height="15.4"
-        fill={p.kind === 'SC' ? '#1d8ed2' : '#888e94'}
-        stroke="#10151e"
-        strokeWidth=".8"
-        rx=".9"
-      />
-      {p.kind === 'RJ11' || p.kind === 'Telefone' ? (
+      <title>{p.label + ' · ' + connectorName(p.kind) + (p.rear ? ' · traseira' : '')}</title>
+      {p.kind === 'Entrada AC' ? (
         <g>
-          <path fill="#0b111b" d="M-5 -5H5V2H2V5H-2V2H-5Z" />
-          <path d="M-2.4 -4v3m1.6 -3v3m1.6 -3v3m1.6 -3v3" stroke="#e9bb66" />
+          <rect
+            x="-10"
+            y="-8"
+            width="20"
+            height="16"
+            rx="2"
+            fill="#0b1017"
+            stroke="#bac5d0"
+            strokeWidth=".85"
+          />
+          <path d="M-8 6V-2L-4 -6H4L8 -2V6Z" stroke="#536070" strokeWidth=".8" fill="#242a33" />
+          <path d="M-4 0v4M0 -4v4M4 0v4" stroke="#f1d190" strokeWidth="1.65" />
         </g>
-      ) : p.kind === 'USB' || p.kind === 'HDMI' ? (
+      ) : p.kind === 'Energia' ? (
         <g>
-          <path fill="#0b111b" d={p.kind === 'USB' ? 'M-7 -4H7V4H-7Z' : 'M-7 -4H7V1L4 4H-4L-7 1Z'} />
-          <path d="M-5 0H5" stroke={p.kind === 'USB' ? '#3184d9' : '#b7ac88'} strokeWidth="2" />
+          <rect
+            x="-9"
+            y="-8"
+            width="18"
+            height="16"
+            rx="3"
+            fill="#080b10"
+            stroke="#77818c"
+            strokeWidth=".7"
+          />
+          <path d="M-7 -3 -3 -6H3L7 -3V4L4 6H-4L-7 4Z" fill="#303741" stroke="#505966" strokeWidth=".5" />
+          {[-4, 0, 4].map((x) => (
+            <circle key={x} cx={x} cy={x ? 1.5 : -1.8} r="1.4" fill="#05080c" />
+          ))}
         </g>
-      ) : round ? (
-        <>
-          <circle r="6.8" fill="#1d222b" />
-          <circle r="3.6" fill="url(#screw)" />
-          <circle r="1.6" />
-        </>
+      ) : ['Wi-Fi', 'Zigbee', 'Z-Wave'].includes(p.kind) ? (
+        <g>
+          <circle r="8" fill={p.kind === 'Wi-Fi' ? '#1d6fba' : p.kind === 'Zigbee' ? '#ae4e25' : '#7353b4'} />
+          <path
+            d="M-5 -2Q0 -7 5 -2M-3 0.5Q0 -2.5 3 0.5"
+            stroke="white"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            fill="none"
+          />
+          <circle cy="3" r="1.3" fill="white" />
+        </g>
+      ) : radio ? (
+        <g>
+          <path d="M-8 0 -4 -7H4L8 0 4 7H-4Z" fill="#c2944a" stroke="#664a29" />
+          <circle r="5.6" fill="#f3d694" stroke="#926733" />
+          <circle r="3.6" fill="#3c3021" />
+          <circle r="1.5" fill="#ffda77" />
+        </g>
       ) : (
         <>
-          <rect x="-7.6" y="-6.4" width="15.2" height="13" fill="#0c1016" />
-          <path fill="#393f45" d="M-7 -5h14v6H4v2H2v2h-4V3h-2V1h-3Z" />
-          <path fill="#0a0e14" d="M-6 -4H6v5H3v2H1v1h-2V3h-2V1h-3Z" />
-          {!mini && (
-            <path
-              d="M-5 -4.8v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3"
-              stroke="#cbab69"
-              strokeWidth=".78"
-            />
+          <rect
+            x="-8.6"
+            y="-7.7"
+            width="17.2"
+            height="15.4"
+            fill={p.kind === 'SC' ? '#1d8ed2' : '#888e94'}
+            stroke="#10151e"
+            strokeWidth=".8"
+            rx=".9"
+          />
+          {p.kind === 'USB-C' ? (
+            <g>
+              <rect x="-7" y="-3" width="14" height="6" rx="3" fill="#080f18" stroke="#ced3dd" />
+              <path d="M-4 0h8" stroke="#627186" strokeWidth="1.4" />
+            </g>
+          ) : ['SFP', 'SFP+', 'LC', 'SC'].includes(p.kind) ? (
+            <g>
+              <rect x="-7" y="-5" width="14" height="10" rx="1" fill="#111820" />
+              <path d="M-5 3H5M-6 -4H6" stroke="#b0bdce" strokeWidth="1.2" />
+              <path d="M-4 0H4" stroke="#508eae" strokeWidth="2" />
+            </g>
+          ) : p.kind === 'RJ11' || p.kind === 'Telefone' ? (
+            <g>
+              <path fill="#0b111b" d="M-5 -5H5V2H2V5H-2V2H-5Z" />
+              <path d="M-2.4 -4v3m1.6 -3v3m1.6 -3v3m1.6 -3v3" stroke="#e9bb66" />
+            </g>
+          ) : p.kind === 'USB' || p.kind === 'HDMI' ? (
+            <g>
+              <path fill="#0b111b" d={p.kind === 'USB' ? 'M-7 -4H7V4H-7Z' : 'M-7 -4H7V1L4 4H-4L-7 1Z'} />
+              <path d="M-5 0H5" stroke={p.kind === 'USB' ? '#3184d9' : '#b7ac88'} strokeWidth="2" />
+            </g>
+          ) : round ? (
+            <>
+              <circle r="6.8" fill="#1d222b" />
+              <circle r="3.6" fill="url(#screw)" />
+              <circle r="1.6" />
+            </>
+          ) : (
+            <>
+              <rect x="-7.6" y="-6.4" width="15.2" height="13" fill="#0c1016" />
+              <path fill="#393f45" d="M-7 -5h14v6H4v2H2v2h-4V3h-2V1h-3Z" />
+              <path fill="#0a0e14" d="M-6 -4H6v5H3v2H1v1h-2V3h-2V1h-3Z" />
+              {!mini && (
+                <path
+                  d="M-5 -4.8v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3m1.4 -3v3"
+                  stroke="#cbab69"
+                  strokeWidth=".78"
+                />
+              )}
+            </>
           )}
         </>
       )}
-      {on && (
+      {on && !powerKind(p) && (
         <>
           <rect
             x="-6.6"
@@ -264,6 +333,113 @@ function Workstation({ rear }: { rear: boolean }) {
     </g>
   )
 }
+function BackupBody({ t, rear }: { t: Template; rear: boolean }) {
+  const { w, brand, model } = t
+  const center = w / 2
+  const sms = brand === 'SMS',
+    intel = brand === 'Intelbras'
+  const light = sms ? '#62befc' : '#76e09e'
+  return (
+    <g fontFamily="Arial,sans-serif" data-ups={brand || 'UPS'}>
+      <rect
+        x="1.5"
+        y="1.5"
+        width={w - 3}
+        height="96"
+        rx={sms ? 9 : 5}
+        fill="#1a1e24"
+        stroke="#090c11"
+        strokeWidth="1.5"
+      />
+      <rect x="2" y="2" width={w - 4} height="95" rx={sms ? 9 : 5} fill="url(#metal)" opacity=".55" />
+      {[7, w - 18].map((x) => (
+        <rect key={x} x={x} y="96" width="11" height="3" rx="1" fill="#090d11" />
+      ))}
+      {rear ? (
+        <g>
+          <rect
+            x="6"
+            y="7"
+            width={w - 12}
+            height="83"
+            rx="3"
+            fill="#151a20"
+            stroke="#48505c"
+            strokeWidth=".7"
+          />
+          <text x={center} y="17" fontSize="5.6" fill="#d9e1eb" textAnchor="middle">
+            {t.ports.filter((p) => p.kind === 'Energia').length} SAÍDAS
+          </text>
+          <text x={center - 13} y="80" textAnchor="end" fontSize="5.5" fill="#e9c271">
+            IN
+          </text>
+          <rect x={center + 13} y="73" width={w / 2 - 21} height="10" fill="url(#vent)" />
+        </g>
+      ) : (
+        <>
+          {sms ? (
+            <path
+              d={
+                'M5 13Q5 5 14 5H' +
+                (w - 14) +
+                'Q' +
+                (w - 5) +
+                ' 5 ' +
+                (w - 5) +
+                ' 13V55Q' +
+                center +
+                ' 70 5 55Z'
+              }
+              fill="#11161d"
+              stroke="#414952"
+            />
+          ) : (
+            <rect x="5" y="5" width={w - 10} height="52" rx="3" fill="#171b21" stroke="#3c434c" />
+          )}
+          <text
+            x={center}
+            y="20"
+            textAnchor="middle"
+            fontWeight="700"
+            fontStyle={sms ? 'italic' : 'normal'}
+            fontSize={sms ? 12 : 9}
+            fill={intel ? '#65ca7e' : '#f0f4f8'}
+          >
+            {intel ? 'intelbras' : brand || 'UPS'}
+          </text>
+          <circle cx={center} cy="35" r="8" stroke="#5b6874" fill="#0c1016" />
+          <path
+            transform={'translate(' + center + ' 35)'}
+            d="M0 -5V0M-2.6 -3.4A4.3 4.3 0 1 0 2.6 -3.4"
+            stroke={light}
+            strokeWidth="1.3"
+            fill="none"
+            strokeLinecap="round"
+          />
+          {[-6, 0, 6].map((x) => (
+            <circle key={x} cx={center + x} cy="50" r="1.4" fill={x === -6 ? light : '#4c535c'} />
+          ))}
+          <text x={center} y="71" textAnchor="middle" fontSize="6.1" fill="#d0d6df">
+            {brand ? model : '8 SAÍDAS'}
+          </text>
+          {range(4).map((i) => (
+            <rect
+              key={i}
+              x="10"
+              y={77 + i * 4}
+              width={w - 20}
+              height="2"
+              rx="1"
+              fill="#080d11"
+              stroke="#ffffff21"
+              strokeWidth=".45"
+            />
+          ))}
+        </>
+      )}
+    </g>
+  )
+}
 export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
   const { w, kind: k, brand, model, name, color } = t,
     h = t.h * U,
@@ -271,9 +447,12 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
     dark = parseInt(color.slice(1, 3), 16) < 180,
     ink = dark ? '#e4e8ed' : '#252a31'
   const switcher = k === 'switch',
+    switchPorts = switcher ? t.ports.filter((p) => !p.rear) : [],
     patch = k === 'patch',
     classic = w === W
+  const logo = logoFor(t)
   const typeface = { fontFamily: 'Arial, sans-serif', fontWeight: 700 }
+  if (k === 'ups' && w <= 100 && h === 100) return <BackupBody t={t} rear={rear} />
   if (k === 'voip' || k === 'phone') return <DeskPhone ip={k === 'voip'} rear={rear} color={color} />
   if (k === 'pc' && !rear && h === 50 && 'id' in t && !(t as Device).compact)
     return (
@@ -402,7 +581,7 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
           )}
         </>
       )}
-      {switcher && !rear && (
+      {switcher && !rear && switchPorts.length > 0 && (
         <>
           <rect x="1" y="2" width="95" height={h - 4} fill="url(#rubber)" />
           <rect x="492" y="2" width="47" height={h - 4} fill="url(#rubber)" />
@@ -411,28 +590,33 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
             {name.slice(0, 11).toUpperCase()}
           </text>
           <text
-            x={t.ports.length > 24 ? 6 : 107}
-            y={t.ports.length > 24 ? 12 : 19}
-            fontSize={t.ports.length > 24 ? 8 : 12}
+            x={switchPorts.length > 24 ? 6 : 107}
+            y={switchPorts.length > 24 ? 12 : 19}
+            fontSize={switchPorts.length > 24 ? 8 : 12}
             fill={ink}
           >
             {brand}
           </text>
-          <text x={t.ports.length > 24 ? 6 : 107} y={t.ports.length > 24 ? 42 : 32} fontSize="7.5" fill={ink}>
+          <text
+            x={switchPorts.length > 24 ? 6 : 107}
+            y={switchPorts.length > 24 ? 42 : 32}
+            fontSize="7.5"
+            fill={ink}
+          >
             {model.slice(0, 14)}
           </text>
-          {t.ports.length <= 24 && (
+          {switchPorts.length <= 24 && (
             <>
               <Diodes x={179} y={20} />
               <Diodes x={179} y={29} />
             </>
           )}
-          {t.ports.length <= 16 && <rect x="240" y="9" width="60" height="32" fill="url(#vent)" />}
+          {switchPorts.length <= 16 && <rect x="240" y="9" width="60" height="32" fill="url(#vent)" />}
           <rect
-            x={t.ports[0].x - 11}
-            y={t.ports.length === 8 ? 15 : 6}
-            width={t.ports.at(-1)!.x - t.ports[0].x + 22}
-            height={t.ports.length === 8 ? 20 : 38}
+            x={switchPorts[0].x - 11}
+            y={switchPorts.length === 8 ? 15 : 6}
+            width={switchPorts.at(-1)!.x - switchPorts[0].x + 22}
+            height={switchPorts.length === 8 ? 20 : 38}
             fill="#111419"
             stroke="#92969a"
           />
@@ -455,23 +639,32 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
           </text>
         </>
       )}
-      {!rear && k === 'tower' && (
-        <>
-          <text x={w / 2} y="32" textAnchor="middle" fill={ink} fontSize="16">
-            Claro
+      {!rear && (k === 'mains' || k === 'adapter') && (
+        <g textAnchor="middle">
+          <path transform={'translate(' + w / 2 + ' 17)'} d="M2 -9 -6 1H-1L-3 9 6 -2H1Z" fill="#ffc556" />
+          <text x={w / 2} y="39" fill="#eef3f8" fontSize="8">
+            {model}
           </text>
-          {range(8).map((i) => (
-            <g key={i}>
-              <circle cx="19" cy={57 + i * 21} r="2" fill={i % 3 ? '#5bf6bc' : '#abbbc1'} />
-              <text x="27" y={59 + i * 21} fontSize="6.5" fill={ink}>
-                {['POWER', 'DS', 'US', 'ONLINE', 'LAN', 'WLAN', 'TEL', 'USB'][i]}
+        </g>
+      )}
+      {!rear && k === 'tower' && (
+        <g transform={'scale(' + w / 46 + ' ' + h / 150 + ')'} fontWeight="400">
+          <rect x="2" y="3" width="42" height="144" rx="4" fill="#141a22" opacity=".36" />
+          <text x="23" y="17" fill={ink} textAnchor="middle" fontWeight="600" fontSize="9">
+            {brand || 'Claro'}
+          </text>
+          {['POWER', 'DS', 'US', 'ONLINE', 'LAN', 'WLAN', 'TEL', 'USB'].map((label, i) => (
+            <g key={label} transform={'translate(10 ' + (31 + i * 13) + ')'}>
+              <circle r="1.3" fill={i % 3 ? '#5bf6bc' : '#abbbc1'} />
+              <text x="6" y="1.8" fontSize="5.2" fill={ink}>
+                {label}
               </text>
             </g>
           ))}
-          <text x="24" y={h - 16} fontSize="8" fill={ink}>
+          <text x="23" y="139" textAnchor="middle" fill={ink} fontSize="5.5">
             EMTA
           </text>
-        </>
+        </g>
       )}
       {!rear && k === 'pc' && (
         <>
@@ -512,7 +705,7 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
         </>
       )}
       {!rear &&
-        ['server', 'nas'].includes(k) &&
+        ['server', 'nas', 'proxmox'].includes(k) &&
         range(Math.floor(w / 44)).map((i) => (
           <g key={i} transform={'translate(' + (i * 44 + 4) + ' 7)'}>
             <rect width="39" height={h - 14} fill="#16181a" stroke="#707882" />
@@ -520,6 +713,12 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
             <Diodes x={12} y={h - 24} n={3} />
           </g>
         ))}
+      {!rear && logo && ['server', 'proxmox', 'nas'].includes(k) && (
+        <g transform="translate(10 14)">
+          <rect width="27" height="27" rx="4" fill="#fafcff" />
+          <image x="3" y="3" width="21" height="21" href={logo[1]} />
+        </g>
+      )}
       {k === 'tray' && (
         <>
           <rect width={w} height="41" fill="#101216" />
@@ -527,6 +726,93 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
           <rect y="40" width={w} height="10" fill="url(#rubber)" />
         </>
       )}
+    </g>
+  )
+}
+function PanelBody({ d, rear }: { d: Template; rear: boolean }) {
+  const h = d.h * U,
+    ink = contrast(d.color)
+  return (
+    <g fontFamily="Arial, sans-serif">
+      <rect y="1" width={d.w} height={h - 2} rx="4" fill={d.color} stroke="#101822" strokeWidth="1.5" />
+      <rect y="1" width={d.w} height={h - 2} rx="4" fill="url(#metal)" opacity=".64" />
+      <path d={'M5 3H' + (d.w - 5)} stroke="#ffffff57" />
+      {d.w >= 100 && [9, d.w - 9].map((x) => <Screw key={x} x={x} y={h / 2} r={2.9} />)}
+      {d.panel!.map((m, i) => {
+        if (m.rear !== rear) return null
+        const { w } = bounds(d, m)
+        const r = m.size / 2
+        return (
+          <g key={i} data-mark={i} transform={'translate(' + (rear ? d.w - m.x : m.x) + ' ' + m.y + ')'}>
+            {m.kind === 'led' ? (
+              <>
+                <circle r={r + 1.2} fill="#09131b" stroke="#ffffff55" strokeWidth=".55" />
+                {!m.off && <circle r={r * 2.1} fill={m.color} opacity=".14" />}
+                <circle r={r} fill={m.off ? '#455162' : m.color} />
+                <circle r={r * 0.43} cx={-r * 0.22} cy={-r * 0.35} fill="#fff" opacity={m.off ? 0.12 : 0.7} />
+                <text
+                  textAnchor="middle"
+                  y={m.y + r + 11 > h ? -r - 4 : r + 10}
+                  fontSize="6.5"
+                  fontWeight="bold"
+                  fill={ink}
+                  textLength={m.label.length > 6 ? 24 : undefined}
+                  lengthAdjust="spacingAndGlyphs"
+                >
+                  {m.label}
+                </text>
+              </>
+            ) : m.kind === 'vent' ? (
+              <rect x={-w / 2} y="-8" width={w} height="16" rx="1" fill="url(#vent)" />
+            ) : (
+              <text
+                y={m.size * 0.34}
+                textAnchor="middle"
+                fontSize={m.size}
+                fontWeight={m.bold ? 800 : 400}
+                textLength={Math.max(1, Math.min(w, 2 * m.x, 2 * (d.w - m.x)))}
+                lengthAdjust="spacingAndGlyphs"
+                fill={m.color}
+              >
+                {caption(d, m)}
+              </text>
+            )}
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+function Aerial({ p, x, w }: { p: Port; x: number; w: number }) {
+  const len = Math.max(0, Math.min(84, p.y - 4))
+  const limit =
+    (Math.asin(Math.min(1, Math.max(0, (p.aerial === 'left' ? x : w - x) - 6) / Math.max(1, len))) * 180) /
+    Math.PI
+  const angle = (p.aerial === 'left' ? -1 : p.aerial === 'right' ? 1 : 0) * Math.min(22, limit)
+  if (len < 12) return null
+  return (
+    <g transform={'translate(' + x + ' ' + p.y + ') rotate(' + angle + ')'}>
+      <rect
+        x="-3.5"
+        y={-len}
+        width="7"
+        height={len}
+        rx="3.5"
+        fill="#121b26"
+        stroke="#8994a5"
+        strokeWidth=".8"
+      />
+      <rect
+        x="-5"
+        y={-len * 0.6}
+        width="10"
+        height={len * 0.6}
+        rx="2"
+        fill="#222c38"
+        stroke="#8390a1"
+        strokeWidth=".7"
+      />
+      <path d={'M-1.5 -7V' + (-len + 4)} stroke="#ffffff38" strokeWidth="1.4" />
     </g>
   )
 }
@@ -545,12 +831,30 @@ export function Face({
 }) {
   return (
     <g>
-      <Body t={d} rear={rear} />
+      {d.panel ? <PanelBody d={d} rear={rear} /> : <Body t={d} rear={rear} />}
       {d.ports.map((p, i) => {
         if (p.rear !== rear) return null
         const key = 'id' in d ? endpoint(d, i) : ''
+        const x = rear ? d.w - p.x : p.x
         return (
-          <g key={i}>
+          <g key={i} data-socket={i}>
+            {p.aerial && p.aerial !== 'socket' && radioPorts.includes(p.kind) && (
+              <Aerial p={p} x={x} w={d.w} />
+            )}
+            {!mini && p.showLabel && (
+              <text
+                x={x}
+                y={p.y + 16 < d.h * U - 2 ? p.y + 16 : p.y - 11}
+                textAnchor="middle"
+                fontSize="6.6"
+                fontWeight="bold"
+                textLength={p.label.length > 5 ? 19 : undefined}
+                lengthAdjust="spacingAndGlyphs"
+                fill={contrast(d.color)}
+              >
+                {p.label}
+              </text>
+            )}
             <Jack
               k={key}
               p={rear ? { ...p, x: d.w - p.x } : p}

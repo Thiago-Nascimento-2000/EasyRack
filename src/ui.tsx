@@ -383,3 +383,51 @@ export function useProject(p: Project, notify: (m: string) => void) {
   }
 }
 export type ProjectData = Project
+
+export type Ask = (title: string, description: string, action: string) => Promise<boolean>
+type Confirmation = {
+  title: string
+  description: string
+  action: string
+  resolve: (accepted: boolean) => void
+}
+export function useConfirmation() {
+  const [request, setRequest] = useState<Confirmation>()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const ask: Ask = (title, description, action) =>
+    new Promise((resolve) => setRequest({ title, description, action, resolve }))
+  useEffect(() => {
+    if (request) dialog.current?.showModal()
+  }, [request])
+  function finish(accepted: boolean) {
+    dialog.current?.close()
+    setRequest(undefined)
+    request?.resolve(accepted)
+  }
+  const confirmation = request && (
+    <dialog
+      className="confirmation"
+      ref={dialog}
+      role="alertdialog"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-body"
+      onCancel={(e) => {
+        e.preventDefault()
+        finish(false)
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) finish(false)
+      }}
+    >
+      <div>
+        <h2 id="confirm-title">{request.title}</h2>
+        <p id="confirm-body">{request.description}</p>
+        <footer>
+          <Button text="Cancelar" onClick={() => finish(false)} />
+          <Button className="confirmAction" text={request.action} onClick={() => finish(true)} />
+        </footer>
+      </div>
+    </dialog>
+  )
+  return { ask, confirmation }
+}

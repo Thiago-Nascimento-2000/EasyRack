@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import postgres from 'postgres'
-import { sample, validate } from '../src/model.ts'
+import { sample, validate, upgradeProject } from '../src/model.ts'
 import { mkdirSync } from 'node:fs'
 import { randomBytes, scrypt, timingSafeEqual, createHash } from 'node:crypto'
 import { promisify } from 'node:util'
@@ -86,7 +86,11 @@ export async function openStore(dir, password) {
     hash,
     async read() {
       const row = (await query('SELECT * FROM workspace WHERE id=1'))[0]
-      return { revision: row.revision, state: JSON.parse(row.body), history: JSON.parse(row.history) }
+      return {
+        revision: row.revision,
+        state: upgradeProject(JSON.parse(row.body)),
+        history: JSON.parse(row.history),
+      }
     },
     async commit(state, rev, actor, action) {
       const row = (await query('SELECT history FROM workspace WHERE id=1 AND revision=?', rev))[0]

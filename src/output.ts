@@ -2,6 +2,11 @@ import { strToU8, zipSync } from 'fflate'
 import qr from 'qrcode-generator'
 import {
   locationOf,
+  resolve,
+  powerCable,
+  connectorName,
+  topologyOnly,
+  locationLabel,
   type State,
   type Device,
   type Rack,
@@ -68,7 +73,7 @@ export function workbook(s: State) {
         'VLAN',
         'MAC',
         'Observações',
-        'Host da VM',
+        'Host da VM ou LXC',
         'Ramal',
       ],
     ],
@@ -89,6 +94,9 @@ export function workbook(s: State) {
         'Localização',
         'Status',
         'Observações',
+        'Tensão (V)',
+        'Potência (W)',
+        'Circuito',
       ],
     ],
     Cabos: [
@@ -102,10 +110,24 @@ export function workbook(s: State) {
         'Grupo',
         'Ilustrativo',
         'Observações',
+        'Tipo de cabo',
       ],
     ],
     Manutenções: [['Equipamento', 'Data', 'Serviço']],
     Racks: [['Rack', 'Etiqueta', 'Altura (U)', 'Empresa', 'Unidade', 'Setor', 'Ambiente']],
+  }
+  if (s.notes?.length) {
+    tables.Anotações = [['Ambiente', 'Rack', 'Equipamento', 'Título', 'Texto']]
+    for (const note of s.notes) {
+      const rack = s.racks.find((r) => r.id === note.rack)!
+      tables.Anotações.push([
+        s.places.find((p) => p.id === rack.place)!.room,
+        rack.name,
+        s.devices.find((d) => d.id === note.device)?.name || '',
+        note.title,
+        note.text,
+      ])
+    }
   }
   for (const r of s.racks) {
     const p = s.places.find((v) => v.id === r.place)!
@@ -122,8 +144,8 @@ export function workbook(s: State) {
       p.room,
       r.name,
       r.label || '',
-      d.outside ? 'Fora do rack' : d.kind === 'vm' ? 'Virtual' : String(d.u),
-      d.outside || d.kind === 'vm' ? '0' : String(d.h),
+      d.outside ? 'Fora do rack' : topologyOnly(d) ? locationLabel(d) : String(d.u),
+      d.outside || topologyOnly(d) ? '0' : String(d.h),
       d.name,
       d.brand,
       d.model,
@@ -143,8 +165,8 @@ export function workbook(s: State) {
       tables.Portas.push([
         d.name,
         a.label,
-        a.rear ? 'Traseira' : 'Frente',
-        a.kind,
+        topologyOnly(d) ? 'Topologia' : a.rear ? 'Traseira' : 'Frente',
+        connectorName(a.kind),
         l ? locationOf(s, other(l, k)) : '',
         l?.tag || '',
         b.ip,
@@ -156,6 +178,9 @@ export function workbook(s: State) {
         b.location,
         b.status,
         b.notes,
+        b.voltage,
+        b.watts,
+        b.circuit,
       ])
     })
   }
@@ -171,6 +196,7 @@ export function workbook(s: State) {
       c.group,
       c.demo ? 'Sim' : 'Não',
       c.notes,
+      powerCable(s, c) ? 'Energia ' + powerCable(s, c) : resolve(s, c.a).p.kind,
     ])
   }
   s.maintenance.forEach((m) => tables.Manutenções.push([m.name, m.date, m.notes]))

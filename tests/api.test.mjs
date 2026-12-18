@@ -56,6 +56,13 @@ test('Sessão, perfis, revisão concorrente, validação e persistência', async
   const read = async (cookie) => (await send('project', 'GET', undefined, cookie)).json()
   const payload = { ...(await read(admin)), action: 'Atualizar sala' }
   payload.state.places[0].room = 'CPD 2'
+  payload.state.racks.push({
+    id: 'rack2',
+    name: 'Rack B',
+    place: 'sede',
+    units: 24,
+    topology: { x: -290, y: 655 },
+  })
   for (const role of ['leitor', 'editor'])
     assert.equal((await send('users', 'POST', { name: role, role, password }, admin)).status, 200)
   const viewer = await login('leitor'),
@@ -87,6 +94,7 @@ test('Sessão, perfis, revisão concorrente, validação e persistência', async
   await start()
   const current = await read(viewer)
   assert.equal(current.state.places[0].room, 'CPD 2')
+  assert.deepEqual(current.state.racks[1].topology, { x: -290, y: 655 })
   assert.equal(current.history.length, 1)
   const users = await (await send('users', 'GET', undefined, admin)).json()
   const ids = Object.fromEntries(users.map((u) => [u.name, u.id]))
