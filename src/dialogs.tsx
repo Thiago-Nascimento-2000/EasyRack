@@ -88,7 +88,13 @@ export function Dialogs(pr: Props) {
       : { ...r, place: param || r.place },
   )
   const [site, setSite] = useState<Place>(
-    s.places.find((p) => p.id === param) || { id: id(), company: '', unit: '', sector: '', room: '' },
+    (baseMode === 'place' && s.places.find((p) => p.id === param)) || {
+      id: id(),
+      company: '',
+      unit: '',
+      sector: '',
+      room: '',
+    },
   )
   const selectedPlace = s.places.find((p) => p.id === rack.place)!
   const [cats, setCats] = useState(s.categories)
@@ -126,7 +132,11 @@ export function Dialogs(pr: Props) {
     select({ kind, id })
   }
   const head =
-    mode === 'class' ? cat?.name || 'Conexões' : mode === 'place' && param ? 'Editar ambiente' : names[mode]
+    mode === 'class'
+      ? cat?.name || 'Conexões'
+      : baseMode === 'place' && param
+        ? 'Editar ambiente'
+        : names[mode]
   const exportExcel = () =>
     download(
       'Inventário.xlsx',
@@ -222,7 +232,14 @@ export function Dialogs(pr: Props) {
             .map((p) => (
               <section key={p.id}>
                 <div className="line">
-                  <b>{[p.company, p.unit, p.sector, p.room].join(' / ')}</b>
+                  <b className="grow">{[p.company, p.unit, p.sector, p.room].join(' / ')}</b>
+                  {write && (
+                    <B
+                      icon="Plus"
+                      label={'Adicionar rack em ' + p.room}
+                      onClick={() => open('new:' + p.id)}
+                    />
+                  )}
                   {write && <B icon="Pencil" label="Editar ambiente" onClick={() => open('place:' + p.id)} />}
                 </div>
                 {mode === 'racks' &&
@@ -314,6 +331,9 @@ export function Dialogs(pr: Props) {
             value={rack.place}
             onSave={(place) => setRack({ ...rack, place })}
           />
+          {mode === 'new' && s.racks.some((a) => a.place === rack.place) && (
+            <small>O novo rack aparecerá ao lado dos demais racks de {selectedPlace.room}.</small>
+          )}
           <B text="Novo ambiente" icon="Plus" onClick={() => setAddingPlace(true)} />
           <div className="line">
             {mode === 'rack' && (
@@ -333,7 +353,12 @@ export function Dialogs(pr: Props) {
                       x.racks = x.racks.filter((a) => a.id !== r.id)
                     })
                   ) {
-                    jump(s.racks.find((a) => a.id !== r.id)!.id)
+                    jump(
+                      (
+                        s.racks.find((a) => a.id !== r.id && a.place === r.place) ||
+                        s.racks.find((a) => a.id !== r.id)!
+                      ).id,
+                    )
                     close()
                   }
                 }}
@@ -374,7 +399,7 @@ export function Dialogs(pr: Props) {
           ))}
           <div className="line">
             {addingPlace && <B text="Voltar ao rack" onClick={() => setAddingPlace(false)} />}
-            {param && (
+            {baseMode === 'place' && param && (
               <B
                 text="Excluir"
                 className="danger"
@@ -653,7 +678,7 @@ export function Dialogs(pr: Props) {
                   run(() =>
                     diagram(
                       pr.svg!,
-                      rackTitle(r),
+                      pr.together ? selectedPlace.room : rackTitle(r),
                       f,
                       s.links.some((l) => l.demo),
                     ),

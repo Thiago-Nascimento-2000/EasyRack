@@ -15,7 +15,6 @@ import {
   type Template,
   type XY,
   type Device,
-  type Rack,
   groups,
   canPlace,
   vacancy,
@@ -30,11 +29,9 @@ import {
   instantiate,
   cableAt,
   removeDevice,
-  routeView,
   freeRoute,
   type RouteView,
   W,
-  U,
 } from './model.ts'
 import './style.css'
 let draggedTemplate: Template | undefined
@@ -185,6 +182,7 @@ function Editor({ initial }: { initial: ProjectData }) {
   const [dark, theme] = useState(localStorage.theme === 'dark'),
     [tool, mode] = useState('select')
   const [logical, flow] = useState(false),
+    [solo, isolate] = useState(false),
     [back, flip] = useState(false),
     [visible, show] = useState(true),
     [labels, tags] = useState(false)
@@ -207,8 +205,9 @@ function Editor({ initial }: { initial: ProjectData }) {
     dragging = useRef<Drag | null>(null)
   const r = s.racks.find((a) => a.id === rid) || s.racks[0],
     place = s.places.find((a) => a.id === r.place)!
-  const geo = layout(s, r, logical, back)
-  const demo = s.links.some((l) => l.demo && [l.a, l.b].some((k) => resolve(s, k).d.rack === r.id))
+  const geo = layout(transient || s, r, logical, back, solo)
+  const together = geo.frames.length > 1
+  const demo = s.links.some((l) => l.demo && [l.a, l.b].some((k) => geo.frameOf(k)))
   const reset = () => {
     scale(1)
     move(zero)
@@ -219,9 +218,12 @@ function Editor({ initial }: { initial: ProjectData }) {
     pending('')
     panel('')
   }
-  const jump = (rid: string) => {
+  const activate = (rid: string) => {
     setRack(rid)
     localStorage.rack = rid
+  }
+  const jump = (rid: string) => {
+    activate(rid)
     choose(rackSel)
     reset()
     pending('')
@@ -257,7 +259,10 @@ function Editor({ initial }: { initial: ProjectData }) {
       }
     }
     if (device?.kind === 'vm') flow(true)
-    if (device && device.rack !== r.id) jump(device.rack)
+    if (device && device.rack !== r.id) {
+      if (geo.byId.has(device.rack)) activate(device.rack)
+      else jump(device.rack)
+    }
     if (v.kind !== 'rack' && inspect) {
       toggleRight(true)
       panel('right')
@@ -285,11 +290,18 @@ function Editor({ initial }: { initial: ProjectData }) {
       (sel.kind === 'port' && !resolve(s, sel.id).p)
     )
       choose(rackSel)
+    if (sel.kind === 'device' || sel.kind === 'port') {
+      const d = sel.kind === 'device' ? s.devices.find((a) => a.id === sel.id) : resolve(s, sel.id).d
+      if (d && d.rack !== r.id) activate(d.rack)
+    }
     if (source && !resolve(s, source).p) pending('')
   }, [s])
-  const beyondFrame = (pt: XY) => pt.x < 24 || pt.x > 626 || pt.y < 4 || pt.y > rackHeight(r) - 4
-  function fit(t: Device, pt: XY, offset = { x: t.w / 2, y: t.h * 25 }): Device {
-    if (portable(t) && beyondFrame(pt)) {
+  function fit(t: Device, point: XY, offset = { x: t.w / 2, y: t.h * 25 }): Device {
+    const target = geo.at(point)
+    const frame = target || geo.byId.get(t.rack)!
+    const r = frame.rack
+    const pt = { x: point.x - frame.x, y: point.y }
+    if (portable(t) && !target) {
       const { w, h } = footprint(t)
       let x = Math.round(pt.x - offset.x),
         y = Math.round(pt.y - offset.y)
@@ -301,7 +313,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     }
     const x = clamp(Math.round((pt.x - 55 - offset.x) / 3) * 3, 0, W - t.w)
     const u = clamp(r.units - t.h + 1 - Math.round((pt.y - 28 - offset.y) / 50), 1, r.units - t.h + 1)
-    return { ...t, outside: undefined, u, x: back ? W - t.w - x : x }
+    return { ...t, rack: r.id, outside: undefined, u, x: back ? W - t.w - x : x }
   }
   useEffect(() => {
     const end = () => preview(undefined)
@@ -311,6 +323,10 @@ function Editor({ initial }: { initial: ProjectData }) {
   function add(t: Template, pt?: XY) {
     if (t.kind === 'vm') {
       open('vm')
+      return
+    }
+    if (pt && !logical && !portable(t) && !geo.at(pt)) {
+      notify('Solte o equipamento dentro de um rack')
       return
     }
     const item = instantiate(t, r.id, 1)
@@ -325,7 +341,8 @@ function Editor({ initial }: { initial: ProjectData }) {
       return
     }
     if (change('Instalar ' + t.name + ' · ' + locationLabel(d), (x) => x.devices.push(d))) {
-      select({ kind: 'device', id: d.id }, false)
+      activate(d.rack)
+      choose({ kind: 'device', id: d.id })
       panel('')
       if (!d.ports.length) flow(false)
       if (d.outside && !logical) reset()
@@ -367,7 +384,8 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.mode = 'port'
         g.key = key
         const origin = resolve(s, key)
-        if (visible && origin.d.rack === r.id && (logical || origin.d.outside || origin.p.rear === back))
+        if (geo.byId.has(origin.d.rack)) activate(origin.d.rack)
+        if (visible && geo.byId.has(origin.d.rack) && (logical || origin.d.outside || origin.p.rear === back))
           g.cable = cableAt(s, key)
         choose({ kind: 'port', id: key })
       } else if (wire) {
@@ -377,7 +395,9 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.bend = bend ? +bend : undefined
         g.span = Number(data(el, 'span'))
         const cable = s.links.find((l) => l.id === wire)!
-        g.view = routeView(s, r, cable, logical, back)
+        const { frame, view } = geo.wire(cable)
+        activate(frame.rack.id)
+        g.view = view
         if (g.bend === undefined && !e.shiftKey) g.cable = cable
         g.moveAll = e.shiftKey
         pending('')
@@ -386,12 +406,16 @@ function Editor({ initial }: { initial: ProjectData }) {
         pending('')
         g.mode = 'device'
         g.device = device
+        const frame = geo.byId.get(device.rack)!
+        activate(device.rack)
         const pos = logical
-          ? geo.positions.get(device.id)!
-          : { x: deviceLeft(device, back), y: top(r, device) }
+          ? frame.positions.get(device.id)!
+          : { x: frame.x + deviceLeft(device, back), y: top(frame.rack, device) }
         g.offset = { x: pt.x - pos.x, y: pt.y - pos.y }
         choose({ kind: 'device', id: device.id })
       } else {
+        const rack = data(el, 'rack')
+        if (rack) activate(rack)
         choose(rackSel)
         pending('')
       }
@@ -403,39 +427,47 @@ function Editor({ initial }: { initial: ProjectData }) {
     if (g.mode === 'wire') {
       const l = x.links.find((l) => l.id === g.key)!
       const points = freeRoute(l, g.view!)
-      const bounded = (p: XY) => ({
-        x: clamp(p.x, geo.minX + 8, geo.minX + geo.width - 8),
-        y: clamp(p.y, geo.minY + 8, geo.minY + geo.height - 8),
-      })
+      const { frame, local } = geo.wire(l)
+      const p = local(pt)
+      const bounded = {
+        x: clamp(p.x, frame.minX + 8, frame.minX + frame.width - 8),
+        y: clamp(p.y, frame.minY + 8, frame.minY + frame.height - 8),
+      }
       if (g.moveAll && points.length) {
         // A translação é limitada como conjunto para preservar a forma do cabo.
         const xs = points.map((p) => p.x),
           ys = points.map((p) => p.y)
+        const start = local(g.pt)
         const dx = clamp(
-          pt.x - g.pt.x,
-          geo.minX + 8 - Math.min(...xs),
-          geo.minX + geo.width - 8 - Math.max(...xs),
+          p.x - start.x,
+          frame.minX + 8 - Math.min(...xs),
+          frame.minX + frame.width - 8 - Math.max(...xs),
         )
         const dy = clamp(
-          pt.y - g.pt.y,
-          geo.minY + 8 - Math.min(...ys),
-          geo.minY + geo.height - 8 - Math.max(...ys),
+          p.y - start.y,
+          frame.minY + 8 - Math.min(...ys),
+          frame.minY + frame.height - 8 - Math.max(...ys),
         )
         points.forEach((p, i) => {
           points[i] = { x: p.x + dx, y: p.y + dy }
         })
-      } else if (g.bend !== undefined) points[g.bend] = bounded(pt)
-      else points.splice(g.span!, 0, bounded(pt))
+      } else if (g.bend !== undefined) points[g.bend] = bounded
+      else points.splice(g.span!, 0, bounded)
     } else if (g.device) {
       const d = x.devices.find((a) => a.id === g.device!.id)!
       if (logical) d.node = { x: clamp(pt.x - g.offset!.x, 0, 9000), y: clamp(pt.y - g.offset!.y, 0, 9000) }
-      else Object.assign(d, fit(d, pt, g.offset))
+      else {
+        Object.assign(d, fit(d, pt, g.offset))
+        // As VMs acompanham o equipamento sem perder portas ou conexões.
+        if (d.rack !== g.device.rack)
+          for (const vm of x.devices) if (vm.kind === 'vm' && vm.meta.host === d.id) vm.rack = d.rack
+      }
     }
   }
   function shouldRemove(d: Device, pt: XY, e: React.PointerEvent) {
     const zone = removeZone.current?.getBoundingClientRect()
     return (
-      (!portable(d) && beyondFrame(pt)) ||
+      (!portable(d) && !together && !geo.at(pt)) ||
       !!(
         zone &&
         e.clientX >= zone.left &&
@@ -476,7 +508,7 @@ function Editor({ initial }: { initial: ProjectData }) {
       // Em um terceiro equipamento, use a ponta visível mais próxima do início do gesto.
       const ends = [cable.a, cable.b].filter((k) => {
         const { d, p } = resolve(s, k)
-        return d.rack === r.id && (logical || d.outside || p.rear === back)
+        return geo.byId.has(d.rack) && (logical || d.outside || p.rear === back)
       })
       const distance = (k: string) => Math.hypot(geo.pos(k).x - g.pt.x, geo.pos(k).y - g.pt.y)
       from =
@@ -513,7 +545,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     if (g.mode === 'device' && !logical) {
       const outside = shouldRemove(g.device!, pt, e)
       markRemoval(outside)
-      preview(outside ? undefined : fit(g.device!, pt, g.offset))
+      preview(outside || (!portable(g.device!) && !geo.at(pt)) ? undefined : fit(g.device!, pt, g.offset))
     } else {
       // Durante o movimento, copie apenas a peça ou o cabo em edição.
       const copy = g.device
@@ -547,6 +579,7 @@ function Editor({ initial }: { initial: ProjectData }) {
         const cable = g.cable
         const action = 'Mover ' + cable.tag + ' de ' + describe(s, drop.from) + ' para ' + describe(s, target)
         if (change(action, (x) => moveCableEnd(x, cable.id, drop.from, target))) {
+          activate(resolve(s, target).d.rack)
           choose({ kind: 'link', id: cable.id })
           pending('')
           notify(cable.tag + ' conectado a ' + describe(s, target))
@@ -588,6 +621,8 @@ function Editor({ initial }: { initial: ProjectData }) {
     lastBend.current = null
     if (!write) return
     if (g.device && !logical && shouldRemove(g.device, pt, e)) return dropOutside(g.device)
+    if (g.device && !logical && !portable(g.device) && !geo.at(pt))
+      return notify('Solte dentro de um rack ou use a lixeira para remover')
     change(g.device ? 'Mover ' + g.device.name : 'Roteamento manual', (x) => reshape(x, g, pt))
   }
   function zoomBy(n: number) {
@@ -664,7 +699,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
   }, [])
-  const props = { s, r, sel, select, change, write, open, logical, back }
+  const props = { s, r, sel, select, change, write, open, logical, back, together }
   const toggle = (side: string) => {
     if (innerWidth < 1001) panel(mobile === side ? '' : side)
     else if (side === 'left') toggleLeft(!left)
@@ -759,6 +794,20 @@ function Editor({ initial }: { initial: ProjectData }) {
               </B>
             </div>
             <div className="grow" />
+            {!logical && geo.room.length > 1 && (
+              <B
+                className="roomToggle"
+                icon={solo ? 'LayoutGrid' : 'Server'}
+                label={solo ? 'Mostrar todos os racks do ambiente' : 'Mostrar só o rack selecionado'}
+                onClick={() => {
+                  isolate(!solo)
+                  pending('')
+                  reset()
+                }}
+              >
+                <span>{solo ? 'Ver ambiente (' + geo.room.length + ')' : 'Isolar rack'}</span>
+              </B>
+            )}
             {demo && (
               <span className="demo">
                 <Icon name="Info" size={14} />
@@ -800,7 +849,14 @@ function Editor({ initial }: { initial: ProjectData }) {
             onDragOver={(e) => {
               e.preventDefault()
               e.dataTransfer.dropEffect = 'copy'
-              if (draggedTemplate && !logical) preview(fit(instantiate(draggedTemplate, r.id, 1), point(e)))
+              if (draggedTemplate && !logical) {
+                const pt = point(e)
+                preview(
+                  geo.at(pt) || portable(draggedTemplate)
+                    ? fit(instantiate(draggedTemplate, r.id, 1), pt)
+                    : undefined,
+                )
+              }
             }}
             onDrop={(e) => {
               e.preventDefault()
@@ -811,6 +867,7 @@ function Editor({ initial }: { initial: ProjectData }) {
             <Drawing
               {...{
                 s: transient || s,
+                geo,
                 r,
                 logical,
                 back,
@@ -832,7 +889,7 @@ function Editor({ initial }: { initial: ProjectData }) {
                 <Icon name="Trash2" size={18} />
                 {removing
                   ? 'Solte para remover'
-                  : dragging.current?.device && portable(dragging.current.device)
+                  : together || (dragging.current?.device && portable(dragging.current.device))
                     ? 'Solte aqui para excluir'
                     : 'Arraste para fora do rack ou solte aqui'}
               </div>
@@ -934,7 +991,8 @@ function Editor({ initial }: { initial: ProjectData }) {
             toggleRight(true)
           }}
           jump={(id) => {
-            if (modal === 'new') {
+            if (modal.split(':')[0] === 'new') {
+              isolate(false)
               flow(false)
               flip(false)
               show(true)

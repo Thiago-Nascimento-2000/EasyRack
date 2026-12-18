@@ -123,6 +123,18 @@ try {
   await waitSave()
   await page.reload()
   await page.locator('.rackPlate').getByText('Recepção · Térreo').waitFor()
+  const cabinets = page.locator('#diagram [data-rack]')
+  const isolate = () => click('Mostrar só o rack selecionado')
+  assert.equal(await cabinets.count(), 2)
+  await screen('ambiente')
+  for (const width of [320, 390, 1024, 1161, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    assert.ok(
+      await page.locator('.bar').evaluate((el) => el.scrollWidth <= el.clientWidth),
+      'Barra em ' + width,
+    )
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
   await click('Imprimir etiqueta do rack')
   await page
     .locator('.sticker')
@@ -136,6 +148,82 @@ try {
       .filter({ hasText: new RegExp('^' + name + '$') })
       .click()
   const externals = page.locator('#diagram [data-external]')
+  // A seleção do rack não deve alterar a posição da cena nem limitar o destino do arraste.
+  const primary = cabinets.first(),
+    secondary = cabinets.nth(1)
+  const heading = (rack) => rack.locator('.rackHeading').click()
+  await heading(primary)
+  await page.locator('.breadcrumb').filter({ hasText: 'Rack principal' }).waitFor()
+  await page
+    .locator('.part')
+    .filter({ hasText: 'Switch 8 portas' })
+    .dragTo(secondary.locator('[data-unit="12"]'))
+  await secondary.locator('.hardware').waitFor()
+  await page.locator('.breadcrumb').filter({ hasText: 'Rack secundário' }).waitFor()
+  const from = page.locator('.target').filter({ hasText: 'Switch 8 portas · 01' }).first()
+  const to = page.locator('.target').filter({ hasText: 'Patch panel 01 · 02' }).first()
+  const wiresBefore = await page.locator('.wire').count()
+  await from.dragTo(to)
+  await waitSave()
+  assert.equal(await page.locator('.wire').count(), wiresBefore + 1)
+  const path = page.locator('.wire').last().locator('.hit')
+  const ends = await path.evaluate((p) =>
+    [0, p.getTotalLength()].map((n) => {
+      const q = p.getPointAtLength(n).matrixTransform(p.getScreenCTM())
+      return [q.x, q.y]
+    }),
+  )
+  for (const [i, port] of [from, to].entries()) {
+    const box = await port.boundingBox()
+    assert.ok(Math.hypot(box.x + box.width / 2 - ends[i][0], box.y + box.height / 2 - ends[i][1]) < 1)
+  }
+  await click('Alternar tema')
+  await page.mouse.move(5, 5)
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+  await screen('entre-racks')
+  await click('Alternar tema')
+  const mid = await path.evaluate((p) => {
+    const q = p.getPointAtLength(p.getTotalLength() / 2).matrixTransform(p.getScreenCTM())
+    return { x: q.x, y: q.y }
+  })
+  await page.mouse.move(mid.x, mid.y)
+  await page.mouse.down()
+  await page.mouse.move(mid.x, mid.y + 45, { steps: 5 })
+  await page.mouse.up()
+  await waitSave()
+  const bend = page.locator('[data-bend]')
+  const pointBefore = await bend.boundingBox()
+  assert.ok(Math.abs(pointBefore.y + pointBefore.height / 2 - mid.y - 45) < 2)
+  await isolate()
+  assert.ok(
+    await bend.evaluate((p) => {
+      const q = p.getCTM()
+      const rect = p.ownerSVGElement.getBoundingClientRect()
+      return q.e > 0 && q.e < rect.width && q.f > 0 && q.f < rect.height
+    }),
+  )
+  await click('Mostrar todos os racks do ambiente')
+  assert.deepEqual(await bend.boundingBox(), pointBefore)
+  await click('Desfazer')
+  await click('Desfazer')
+  await heading(primary)
+  await click('Configurar rack')
+  await page.getByLabel('Altura em unidades (U)').fill('18')
+  await click('Salvar alterações')
+  await waitSave()
+  await secondary
+    .locator('.hardware')
+    .dragTo(primary.locator('[data-unit="18"]'), { sourcePosition: { x: 50, y: 12 } })
+  await waitSave()
+  assert.equal(await secondary.locator('.hardware').count(), 0)
+  await page.locator('.breadcrumb').filter({ hasText: 'Rack principal' }).waitFor()
+  await click('Desfazer')
+  await secondary.locator('.hardware').waitFor()
+  await click('Desfazer')
+  await click('Desfazer')
+  await heading(secondary)
+  await isolate()
+  assert.equal(await cabinets.count(), 1)
   await addPart('Switch 8 portas')
   await addPart('Computador')
   await externals.waitFor()
@@ -169,6 +257,7 @@ try {
   assert.equal(await page.locator('.wire').count(), 3)
   await page.reload()
   await externals.first().waitFor()
+  await isolate()
   assert.equal(await externals.count(), 3)
   await click('Pesquisa global (⌘ K)')
   await page.locator('dialog input').fill('0217')
@@ -203,6 +292,7 @@ try {
   await waitSave()
   await page.locator('.breadcrumb').click()
   assert.equal(await page.locator('.rackRow').count(), 3)
+  assert.equal(await cabinets.count(), 3)
   await screen('racks')
   await page.getByLabel('Buscar rack').fill('recepcao')
   assert.equal(await page.locator('.rackRow').count(), 1)
@@ -211,6 +301,7 @@ try {
   await page.locator('dialog input').fill('2º andar')
   await page.locator('dialog .item').filter({ hasText: 'Financeiro · 2º andar' }).click()
   await page.locator('.rackPlate').getByText('Financeiro · 2º andar').waitFor()
+  await isolate()
   const librarySwitch = page.locator('.part').filter({ hasText: 'Switch 8 portas' })
   const targetUnit = page.locator('#diagram [data-unit="6"]')
   await librarySwitch.dragTo(targetUnit)
@@ -307,6 +398,7 @@ try {
   assert.equal(newEnds[1], await page.locator('.target').nth(9).getAttribute('data-port'))
   assert.deepEqual(await coords(), oldPath)
   await page.reload()
+  await isolate()
   await page.locator('.target.plug').first().waitFor()
   assert.deepEqual(await linked(), newEnds)
   await draw(await portXY(9), await portXY(8))
@@ -353,6 +445,7 @@ try {
   assert.equal(await bends.count(), 1)
   await waitSave()
   await page.reload()
+  await isolate()
   await page.locator('.wire .hit').first().waitFor()
   await page.mouse.click(...(await span(0)))
   await bends.waitFor()
@@ -434,6 +527,39 @@ try {
   await page.locator('dialog .item').filter({ hasText: 'Financeiro RJ02' }).first().click()
   await label.waitFor()
   assert.equal(await label.inputValue(), 'Financeiro RJ02')
+  // Um segundo ambiente fica separado, inclusive na exportação e após a recarga.
+  await click('Novo rack')
+  await page.getByLabel('Nome do rack').fill('Rack A')
+  await click('Novo ambiente')
+  for (const [field, value] of Object.entries({
+    company: 'Lab',
+    unit: 'Matriz',
+    sector: 'TI',
+    room: 'Garagem',
+  }))
+    await page.locator('dialog input[list=' + field + ']').fill(value)
+  await click('Salvar ambiente')
+  await click('Criar rack')
+  await waitSave()
+  assert.equal(await cabinets.count(), 1)
+  await page.locator('.breadcrumb').click()
+  await click('Ambientes')
+  await click('Adicionar rack em Garagem')
+  await page.getByLabel('Nome do rack').fill('Rack B')
+  await click('Criar rack')
+  await waitSave()
+  await page.reload()
+  await page.locator('.rackHeading').first().waitFor()
+  assert.equal(await cabinets.count(), 2)
+  assert.equal(await cabinets.filter({ hasText: 'Garagem' }).count(), 2)
+  await click('Exportar')
+  const svgReady = page.waitForEvent('download')
+  await click('SVG')
+  const svg = await (await import('node:fs/promises')).readFile(await (await svgReady).path(), 'utf8')
+  assert.match(svg, /Rack A/)
+  assert.match(svg, /Rack B/)
+  assert.doesNotMatch(svg, /Rack principal/)
+  await close()
   await click('Administração')
   await page.locator('.identity').first().waitFor()
   for (const [login, role] of [

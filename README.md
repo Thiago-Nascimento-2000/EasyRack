@@ -68,7 +68,7 @@ Evite `down -v` se precisar preservar o banco. Alterar as senhas no arquivo apó
 
 | Área | O que você pode fazer |
 | --- | --- |
-| Racks | Criar racks de 1 a 100U, alternar frente e traseira, arrastar peças e conferir o espaço disponível. |
+| Racks | Montar racks de 1 a 100U lado a lado no mesmo ambiente, alternar frente e traseira e mover equipamentos entre racks. |
 | Equipamentos | Usar switches, patch panels, UniFi, modems, DVRs, servidores e nobreaks ou desenhar um modelo com portas próprias. |
 | Cabeamento | Arrastar entre portas compatíveis, passar por organizadores, ajustar curvas, agrupar cabos e definir cor, espessura e metragem. |
 | Portas RJ45 | Registrar etiqueta, IP, MAC, VLAN, velocidade, PoE, localização e estado. Imprimir QR Codes e rastrear o caminho pelo patch panel. |
@@ -80,13 +80,17 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 
 ### Como organizar os racks e os cabos
 
-- Use **Novo rack** no topo. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*. Clique no nome do rack para buscar outro, editar a identificação ou trocar de ambiente.
-- Com **Selecionar (V)**, arraste um equipamento até a lixeira para excluí-lo. Soltar fora do rack também remove equipamentos de montagem fixa. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
+- Clique em **Novo rack**, mantenha o **Ambiente** selecionado e clique em **Criar rack**. A visão física mostra os racks da sala lado a lado. Clique no título de um rack para selecioná-lo. O contorno azul indica onde os cliques na biblioteca vão instalar os equipamentos.
+- Arraste uma peça de um rack para outro ou ligue duas portas compatíveis diretamente no desenho. Use **Isolar rack** para trabalhar em um só gabinete e **Ver ambiente** para voltar. A topologia mostra o rack selecionado.
+- Clique no nome do rack no topo para pesquisar, editar a identificação ou trocar de ambiente. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*.
+- Com **Selecionar (V)**, arraste um equipamento até a lixeira para excluí-lo. Quando há vários racks na tela, soltar uma peça fixa entre eles cancela o movimento. Na visão de um só rack, soltar fora também remove peças fixas. **Esc** cancela e **Ctrl/⌘ + Z** restaura o equipamento e suas conexões.
 - Para trocar de porta, arraste a ponta conectada até outra porta livre e compatível. O verde indica um destino válido. O vermelho mantém a ligação original. A etiqueta, a cor e as curvas permanecem no mesmo cabo.
 - Puxe qualquer trecho de cabo. Arraste os pontos criados ou mova todos com **Shift + arrastar**. Dois cliques removem um ponto. As pontas continuam conectadas e cada face, rack e topologia guarda o próprio traçado.
 
 <details>
 <summary>Ver a lista de racks e o ajuste livre dos cabos</summary>
+
+![Dois racks na mesma sala ligados por um cabo entre o switch e o patch panel](docs/images/ambiente.png)
 
 ![Racks identificados por setor e andar](docs/images/racks.png)
 

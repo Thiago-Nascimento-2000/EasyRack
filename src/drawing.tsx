@@ -14,7 +14,6 @@ import {
   resolve,
   endpoint,
   trace,
-  guides,
   U,
   W,
 } from './model.ts'
@@ -70,9 +69,9 @@ function Desk({
     </g>
   )
 }
-export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
+function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
   const devices = s.devices.filter((d) => d.rack === r.id && (logical || d.kind !== 'vm'))
-  const nodes = devices.filter((d) => d.ports.length)
+  const nodes = logical ? devices.filter((d) => d.ports.length) : []
   const positions = new Map<string, XY>()
   let bottom = 0,
     right = 0
@@ -158,6 +157,71 @@ export function layout(s: State, r: Rack, logical: boolean, back: boolean) {
     height: logical ? Math.max(440, bottom) : maxY - minY,
   }
 }
+// Cada rack conserva suas coordenadas locais. Só a montagem do ambiente desloca
+// o desenho, reservando o espaço ocupado pelas estações externas de cada lado.
+export function layout(s: State, active: Rack, logical: boolean, back: boolean, solo: boolean) {
+  const room = s.racks.filter((r) => r.place === active.place)
+  const racks = logical || solo ? [active] : room
+  let edge = 0
+  const frames = racks.map((rack, i) => {
+    const local = rackLayout(s, rack, logical, back)
+    const x = i ? edge + 90 - local.minX : 0
+    edge = x + local.minX + local.width
+    return { ...local, rack, x }
+  })
+  const byId = new Map(frames.map((frame) => [frame.rack.id, frame]))
+  const minX = frames[0].minX
+  const minY = Math.min(racks.length > 1 ? -58 : 0, ...frames.map((f) => f.minY))
+  const bottom = Math.max(...frames.map((f) => f.minY + f.height))
+  const frameOf = (k: string) => byId.get(resolve(s, k).d.rack)
+  function pos(k: string) {
+    const frame = frameOf(k)!
+    const p = frame.pos(k)
+    return { x: frame.x + p.x, y: p.y }
+  }
+  function wire(l: Link) {
+    const a = frameOf(l.a),
+      b = frameOf(l.b)
+    const frame = a || b!
+    const remote = !a ? l.a : !b ? l.b : undefined
+    const across = !!a && !!b && a !== b
+    // Uma curva entre racks usa o espaço dos dois gabinetes. Salve os pontos
+    // nas coordenadas do primeiro para que também caibam na vista isolada.
+    const left = across ? Math.min(a.x + a.minX, b.x + b.minX) : frame.x + frame.minX
+    const top = across ? Math.min(a.minY, b.minY) : frame.minY
+    const sx = across ? (Math.max(a.x + a.minX + a.width, b.x + b.minX + b.width) - left) / frame.width : 1
+    const sy = across ? (Math.max(a.minY + a.height, b.minY + b.height) - top) / frame.height : 1
+    const local = (p: XY) => ({
+      x: frame.minX + (p.x - left) / sx,
+      y: frame.minY + (p.y - top) / sy,
+    })
+    const view = routeView(s, frame.rack, l, logical, back)
+    const points = routePoints(l, view)?.map((p) => ({
+      x: left - frame.x + (p.x - frame.minX) * sx,
+      y: top + (p.y - frame.minY) * sy,
+    }))
+    return { frame, remote, across, local, view, points }
+  }
+  function at(pt: XY) {
+    return frames.find(
+      (f) => pt.x >= f.x + 24 && pt.x <= f.x + 626 && pt.y >= 4 && pt.y <= rackHeight(f.rack) - 4,
+    )
+  }
+  return {
+    room,
+    frames,
+    byId,
+    frameOf,
+    wire,
+    pos,
+    at,
+    devices: frames.flatMap((f) => f.devices),
+    minX,
+    minY,
+    width: edge - minX,
+    height: bottom - minY,
+  }
+}
 // A área de interação usa exatamente os mesmos segmentos de Bézier do desenho.
 // Assim curvas dobradas e cruzamentos mantêm a ordem dos pontos ao puxar um trecho.
 function segments(list: XY[]) {
@@ -189,20 +253,12 @@ export function curve(list: XY[]) {
       .join('')
   )
 }
-export function route(
-  s: State,
-  r: Rack,
-  l: Link,
-  back: boolean,
-  logical: boolean,
-  geo: ReturnType<typeof layout>,
-) {
-  const { pos, devices } = geo,
-    a = pos(l.a),
-    b = pos(l.b),
-    dx = b.x - a.x,
+type WireLayout = ReturnType<ReturnType<typeof layout>['wire']>
+function route(s: State, l: Link, back: boolean, logical: boolean, wire: WireLayout, a: XY, b: XY) {
+  const { frame, points, across } = wire
+  const { rack: r, devices } = frame
+  const dx = b.x - a.x,
     dy = b.y - a.y
-  const points = routePoints(l, routeView(s, r, l, logical, back))
   if (points) return curve([a, ...points, b])
   if (logical) {
     const mid = (a.y + b.y) / 2
@@ -218,15 +274,22 @@ export function route(
       ...manual.map((d) => ({ x: left(d, back) + d.w / 2 + offset, y: top(r, d) + d.h * 25 + offset })),
       b,
     ])
+  if (across) {
+    const reach = dx * 0.35
+    const sag = Math.min(38, Math.abs(dx) / 10) + offset
+    return 'M' + [a.x, a.y] + ' C' + [a.x + reach, a.y + sag, b.x - reach, b.y + sag, b.x, b.y]
+  }
   const start = a.y < b.y ? a : b,
     end = start === a ? b : a
   const between = devices
     .filter((d) => d.kind === 'guide' && top(r, d) > start.y && top(r, d) + d.h * 50 < end.y)
     .sort((a, b) => a.u - b.u)
   if (l.group) {
-    const group = s.links.filter((c) => c.group === l.group),
+    const group = s.links.filter(
+        (c) => c.group === l.group && [c.a, c.b].some((k) => resolve(s, k).d.rack === r.id),
+      ),
       lane = group.indexOf(l) * 3
-    const anchor = pos(group[0].a)
+    const anchor = frame.pos(group[0].a)
     const x = (anchor.x < 320 ? 80 : 563) + lane
     return curve([a, { x, y: a.y + 30 + offset }, { x, y: b.y - 25 + offset }, b])
   }
@@ -330,6 +393,7 @@ export function route(
 }
 export type Replug = { from: string; end: XY; target: string; error: string }
 export type CanvasProps = {
+  geo: ReturnType<typeof layout>
   replug?: Replug
   editable: boolean
   s: State
@@ -347,6 +411,7 @@ export type CanvasProps = {
   pan: XY
 }
 export function Drawing({
+  geo,
   replug,
   editable,
   s,
@@ -363,16 +428,14 @@ export function Drawing({
   zoom,
   pan,
 }: CanvasProps) {
-  const geo = layout(s, r, logical, back),
-    { devices, nodes, positions, pos } = geo,
-    height = rackHeight(r)
+  const { devices, frames, pos } = geo
+  const { nodes, positions } = frames[0]
+  const room = s.places.find((p) => p.id === r.place)!
   const cables = s.links.filter(
     (l) =>
       (logical || !virtualLink(s, l)) &&
       [l.a, l.b].some(
-        (k) =>
-          resolve(s, k).d.rack === r.id &&
-          (logical || resolve(s, k).d.outside || resolve(s, k).p.rear === back),
+        (k) => geo.frameOf(k) && (logical || resolve(s, k).d.outside || resolve(s, k).p.rear === back),
       ),
   )
   const selected = s.links.find((l) => sel.kind === 'link' && sel.id === l.id)
@@ -384,10 +447,7 @@ export function Drawing({
       lit[c.a] = lit[c.b] = c.tint || s.categories.find((a) => a.id === c.category)!.color
   const priority = (l: Link) => (l === selected ? 2 : Number(wires.has(l.id)))
   const ordered = cables.sort((a, b) => priority(a) - priority(b))
-  const handles =
-    selected && cables.includes(selected)
-      ? routePoints(selected, routeView(s, r, selected, logical, back))
-      : undefined
+  const activeWire = selected && cables.includes(selected) ? geo.wire(selected) : undefined
   return (
     <svg
       id="diagram"
@@ -398,144 +458,192 @@ export function Drawing({
       fontFamily="Arial, sans-serif"
     >
       <Definitions />
-      {!logical && (
-        <g>
-          <rect
-            x="24"
-            y="4"
-            width="602"
-            height={height - 8}
-            rx="9"
-            fill="#0b0e13"
-            stroke="#07090c"
-            strokeWidth="2"
-          />
-          {[28, height - 28].map((y) => (
-            <rect key={y} x="26" y={y === 28 ? 5 : y} width="598" rx="4" height="22" fill="url(#frame)" />
-          ))}
-          {r.label && (
-            <g className="rackPlate" pointerEvents="none">
-              <rect x="94" y="6" width="462" height="20" rx="3" fill="#edf2f7" stroke="#acb9ca" />
-              <text
-                x="325"
-                y="21"
-                textAnchor="middle"
-                fontWeight="bold"
-                fontSize="16"
-                fill="#132237"
-                textLength={r.label.length > 42 ? 435 : undefined}
-                lengthAdjust="spacingAndGlyphs"
-              >
-                {r.label}
-              </text>
-            </g>
-          )}
-          {[29, 595].map((x) => (
-            <rect key={x} x={x} y="24" width="26" height={height - 48} fill="url(#rail)" />
-          ))}
-          {[41, 609].flatMap((x) =>
-            [15, height - 15].map((y) => <Screw key={x + '-' + y} x={x} y={y} r={4} />),
-          )}
-          {Array.from({ length: r.units }, (_, i) => {
-            const u = r.units - i,
-              y = 28 + i * U,
-              used = devices.some((d) => !d.outside && u >= d.u && u < d.u + d.h)
-            return (
-              <g key={i} data-unit={u}>
-                <text
-                  x="17"
-                  y={y + 29}
-                  textAnchor="end"
-                  fill={used ? '#788496' : '#2986fa'}
-                  fontWeight="bold"
-                  fontSize="13"
-                >
-                  {u}
-                </text>
-                <rect
-                  x="55"
-                  y={y}
-                  width="540"
-                  height="50"
-                  fill={used ? '#15171d' : '#1b2028'}
-                  stroke="#353943"
-                  strokeWidth="1"
-                />
-                {!used && (
-                  <>
-                    <rect
-                      x="62"
-                      y={y + 5}
-                      width="526"
-                      height="40"
-                      rx="2"
-                      fill="none"
-                      stroke="#505962"
-                      strokeDasharray="6 5"
-                    />
+      {!logical &&
+        frames.map(({ rack: cabinet, x, devices }) => {
+          const active = cabinet.id === r.id
+          const height = rackHeight(cabinet)
+          const caption = cabinet.name + ' · ' + room.room
+          return (
+            <g key={cabinet.id} data-rack={cabinet.id} transform={'translate(' + x + ' 0)'}>
+              {frames.length > 1 && (
+                <>
+                  <rect
+                    x="21"
+                    y="-51"
+                    width="608"
+                    height={height + 50}
+                    rx="12"
+                    fill="#202936"
+                    stroke={active ? '#22c7f5' : '#48566b'}
+                    strokeWidth={active ? 5 : 2}
+                  />
+                  <g className="rackHeading">
+                    <title>{caption + ' · ' + cabinet.units + 'U'}</title>
+                    <rect x="24" y="-48" width="602" height="51" rx="8" fill="transparent" />
                     <text
-                      x="325"
-                      textAnchor="middle"
-                      y={y + 30}
-                      fontSize="12"
-                      fill="#929ba8"
-                      letterSpacing="1.5"
+                      x="41"
+                      y="-15"
+                      fontSize="26"
+                      fontWeight="bold"
+                      fill="#f3f6fa"
+                      textLength={caption.length > 33 ? 465 : undefined}
+                      lengthAdjust="spacingAndGlyphs"
                     >
-                      U{u} · LIVRE
+                      {cabinet.name}
+                      <tspan fill="#b4c3d8" fontWeight="normal">
+                        {' · ' + room.room}
+                      </tspan>
                     </text>
-                  </>
-                )}
-                {[42, 608].map((x) => (
-                  <g key={x}>
-                    <path d={'M' + (x - 10) + ' ' + y + 'h20'} stroke="#727983" />
-                    {[8, 25, 42].map((v) =>
-                      used && v === 25 ? (
-                        <Screw key={v} x={x} y={y + v} r={5.5} />
-                      ) : (
-                        <rect
-                          key={v}
-                          x={x - 4}
-                          y={y + v - 4}
-                          width="8"
-                          height="8"
-                          rx="1"
-                          fill="#0a0c0e"
-                          stroke="#515863"
-                        />
-                      ),
-                    )}
+                    <text
+                      x="605"
+                      y="-15"
+                      textAnchor="end"
+                      fontSize="24"
+                      fontWeight="bold"
+                      fill={active ? '#62dbff' : '#b4c3d8'}
+                    >
+                      {cabinet.units}U
+                    </text>
                   </g>
-                ))}
-              </g>
-            )
-          })}
-          {devices.map((d) => (
-            <g
-              key={d.id}
-              data-device={d.id}
-              transform={'translate(' + left(d, back) + ' ' + top(r, d) + ')'}
-              className="hardware"
-            >
-              <title>{d.name + ' · ' + locationLabel(d)}</title>
-              {d.outside ? (
-                <Desk d={d} lit={lit} found={found} back={back} />
-              ) : (
-                <Face d={d} rear={back} lit={lit} focus={found} />
+                </>
               )}
               <rect
-                className="outline"
-                width={d.outside ? footprint(d).w : d.w}
-                height={d.outside ? footprint(d).h : d.h * 50}
-                rx="2"
-                stroke={sel.id === d.id ? '#4696ff' : 'transparent'}
-                strokeWidth="3"
-                pointerEvents="none"
-                fill="none"
+                x="24"
+                y="4"
+                width="602"
+                height={height - 8}
+                rx="9"
+                fill="#0b0e13"
+                stroke="#07090c"
+                strokeWidth="2"
               />
+              {[28, height - 28].map((y) => (
+                <rect key={y} x="26" y={y === 28 ? 5 : y} width="598" rx="4" height="22" fill="url(#frame)" />
+              ))}
+              {cabinet.label && (
+                <g className="rackPlate" pointerEvents="none">
+                  <rect x="94" y="6" width="462" height="20" rx="3" fill="#edf2f7" stroke="#acb9ca" />
+                  <text
+                    x="325"
+                    y="21"
+                    textAnchor="middle"
+                    fontWeight="bold"
+                    fontSize="16"
+                    fill="#132237"
+                    textLength={cabinet.label.length > 42 ? 435 : undefined}
+                    lengthAdjust="spacingAndGlyphs"
+                  >
+                    {cabinet.label}
+                  </text>
+                </g>
+              )}
+              {[29, 595].map((x) => (
+                <rect key={x} x={x} y="24" width="26" height={height - 48} fill="url(#rail)" />
+              ))}
+              {[41, 609].flatMap((x) =>
+                [15, height - 15].map((y) => <Screw key={x + '-' + y} x={x} y={y} r={4} />),
+              )}
+              {Array.from({ length: cabinet.units }, (_, i) => {
+                const u = cabinet.units - i,
+                  y = 28 + i * U,
+                  used = devices.some((d) => !d.outside && u >= d.u && u < d.u + d.h)
+                return (
+                  <g key={i} data-unit={u}>
+                    <text
+                      x="17"
+                      y={y + 29}
+                      textAnchor="end"
+                      fill={used ? '#788496' : '#2986fa'}
+                      fontWeight="bold"
+                      fontSize="13"
+                    >
+                      {u}
+                    </text>
+                    <rect
+                      x="55"
+                      y={y}
+                      width="540"
+                      height="50"
+                      fill={used ? '#15171d' : '#1b2028'}
+                      stroke="#353943"
+                      strokeWidth="1"
+                    />
+                    {!used && (
+                      <>
+                        <rect
+                          x="62"
+                          y={y + 5}
+                          width="526"
+                          height="40"
+                          rx="2"
+                          fill="none"
+                          stroke="#505962"
+                          strokeDasharray="6 5"
+                        />
+                        <text
+                          x="325"
+                          textAnchor="middle"
+                          y={y + 30}
+                          fontSize="12"
+                          fill="#929ba8"
+                          letterSpacing="1.5"
+                        >
+                          U{u} · LIVRE
+                        </text>
+                      </>
+                    )}
+                    {[42, 608].map((x) => (
+                      <g key={x}>
+                        <path d={'M' + (x - 10) + ' ' + y + 'h20'} stroke="#727983" />
+                        {[8, 25, 42].map((v) =>
+                          used && v === 25 ? (
+                            <Screw key={v} x={x} y={y + v} r={5.5} />
+                          ) : (
+                            <rect
+                              key={v}
+                              x={x - 4}
+                              y={y + v - 4}
+                              width="8"
+                              height="8"
+                              rx="1"
+                              fill="#0a0c0e"
+                              stroke="#515863"
+                            />
+                          ),
+                        )}
+                      </g>
+                    ))}
+                  </g>
+                )
+              })}
+              {devices.map((d) => (
+                <g
+                  key={d.id}
+                  data-device={d.id}
+                  transform={'translate(' + left(d, back) + ' ' + top(cabinet, d) + ')'}
+                  className="hardware"
+                >
+                  <title>{d.name + ' · ' + locationLabel(d)}</title>
+                  {d.outside ? (
+                    <Desk d={d} lit={lit} found={found} back={back} />
+                  ) : (
+                    <Face d={d} rear={back} lit={lit} focus={found} />
+                  )}
+                  <rect
+                    className="outline"
+                    width={d.outside ? footprint(d).w : d.w}
+                    height={d.outside ? footprint(d).h : d.h * 50}
+                    rx="2"
+                    stroke={sel.id === d.id ? '#4696ff' : 'transparent'}
+                    strokeWidth="3"
+                    pointerEvents="none"
+                    fill="none"
+                  />
+                </g>
+              ))}
             </g>
-          ))}
-        </g>
-      )}
+          )
+        })}
       {logical &&
         nodes
           .filter((d) => d.kind === 'vm')
@@ -604,24 +712,29 @@ export function Drawing({
       {visible &&
         ordered.map((l) => {
           // Só a extremidade visual acompanha o ponteiro. Os alvos continuam nas portas reais.
-          const previewPos = (k: string) => (replug?.from === k ? replug.end : pos(k))
+          const wire = geo.wire(l)
+          const { frame, remote, points } = wire
+          const previewPos = (k: string) => {
+            if (remote === k) return frame.pos(k)
+            const p = replug?.from === k ? replug.end : pos(k)
+            return { x: p.x - frame.x, y: p.y }
+          }
           const focus = wires.has(l.id),
             a = previewPos(l.a),
             b = previewPos(l.b),
             color = lit[l.a],
             w = (logical ? 3 : l.width) + (focus ? 1 : 0)
-          const path = route(s, r, l, back, logical, replug ? { ...geo, pos: previewPos } : geo)
-          const remote = [l.a, l.b].find((k) => resolve(s, k).d.rack !== r.id)
+          const path = route(s, l, back, logical, wire, a, b)
           const rackName = remote ? rackTitle(s.racks.find((a) => a.id === resolve(s, remote).d.rack)!) : ''
-          const points = routePoints(l, routeView(s, r, l, logical, back))
           const center = points?.length
             ? points[Math.floor(points.length / 2)]
-            : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+            : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + (wire.across && !points ? 26 : 0) }
           const labelWidth = Math.max(54, Math.min(160, l.tag.length * 7 + 14))
           return (
             <g
               key={l.id}
               data-link={l.id}
+              transform={'translate(' + frame.x + ' 0)'}
               opacity={wires.size && !focus ? 0.14 : 1}
               className="wire"
               strokeDasharray={virtualLink(s, l) ? '7 5' : undefined}
@@ -673,7 +786,10 @@ export function Drawing({
                 </g>
               ))}
               {remote && (
-                <g transform={'translate(' + pos(remote).x + ' ' + pos(remote).y + ')'} data-port={remote}>
+                <g
+                  transform={'translate(' + frame.pos(remote).x + ' ' + frame.pos(remote).y + ')'}
+                  data-port={remote}
+                >
                   <rect x="-12" y="-10" width="21" height="20" rx="5" stroke={color} fill="#0f2742" />
                   <path d="M-8 0H4m-4-4 4 4-4 4" strokeWidth="1.8" stroke="#fff" />
                   {(focus || labels) && (
@@ -774,8 +890,13 @@ export function Drawing({
       )}
       {visible &&
         !replug &&
-        handles?.map((p, i) => (
-          <g key={i} data-link={selected!.id} data-bend={i} transform={'translate(' + p.x + ' ' + p.y + ')'}>
+        activeWire?.points?.map((p, i) => (
+          <g
+            key={i}
+            data-link={selected!.id}
+            data-bend={i}
+            transform={'translate(' + (p.x + activeWire.frame.x) + ' ' + p.y + ')'}
+          >
             <title>Arraste para mover · Duplo clique para remover</title>
             <circle r="11" fill="transparent" />
             <circle r="6.5" fill="#fff" stroke="#1861dd" strokeWidth="2.5" />
@@ -784,8 +905,8 @@ export function Drawing({
         ))}
       {ghost && (
         <rect
-          x={left(ghost, back)}
-          y={top(r, ghost)}
+          x={geo.byId.get(ghost.rack)!.x + left(ghost, back)}
+          y={top(geo.byId.get(ghost.rack)!.rack, ghost)}
           width={ghost.outside ? footprint(ghost).w : ghost.w}
           height={ghost.outside ? footprint(ghost).h : ghost.h * U}
           fill={valid ? '#168aff55' : '#ff282866'}

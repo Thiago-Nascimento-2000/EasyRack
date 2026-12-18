@@ -1446,3 +1446,34 @@ button.destructive.primary {
 .board .plugHint {display: block; overflow-wrap: anywhere}
 .plugHint.ready {background:#006743}
 .plugHint.invalid {background:#a32237}
+.board:not(.pan) .rackHeading {
+  cursor: pointer;
+}
+.rackHeading:hover > rect {
+  fill: #62dbff22;
+}
+.bar .roomToggle {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--blue);
+  background: var(--soft);
+}
+@media (max-width: 1380px) {
+  .roomToggle + .demo {
+    display: none;
+  }
+}
+@media (max-width: 1160px) {
+  .roomToggle span {
+    display: none;
+  }
+  .bar .roomToggle {
+    padding: 5px 7px;
+    flex: none;
+  }
+}
+@media (max-width: 360px) {
+  .bar .roomToggle, .bar:has(.roomToggle) .switch button {
+    padding-inline: 4px;
+  }
+}

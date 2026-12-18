@@ -31,6 +31,7 @@ import {
 } from './model.ts'
 import { Thumbnail } from './hardware'
 export type InspectorProps = {
+  together: boolean
   logical: boolean
   back: boolean
   s: State
@@ -477,13 +478,16 @@ function LinkFields({
   logical,
   back,
   wire: c,
+  together,
   change,
   select,
   write,
   open,
   sel,
 }: InspectorProps & { wire: Link }) {
-  const view = routeView(s, r, c, logical, back)
+  const origin = s.racks.find((a) => a.id === resolve(s, c.a).d.rack)!
+  const anchor = together && origin.place === r.place ? origin : r
+  const view = routeView(s, anchor, c, logical, back)
   const points = routePoints(c, view)
   const edit = (fn: (l: Link) => void) =>
     change('Cabo ' + c.tag, (x) => fn(x.links.find((l) => l.id === c.id)!))
@@ -575,7 +579,7 @@ function LinkFields({
         {points && <small>Traçado livre ativo. Shift + arrastar move todos os pontos desta vista.</small>}
         {!logical &&
           s.devices
-            .filter((d) => d.rack === r.id && guides.includes(d.kind))
+            .filter((d) => d.rack === anchor.id && guides.includes(d.kind))
             .map((d) => (
               <label className="inline" key={d.id}>
                 <input
@@ -601,7 +605,7 @@ function LinkFields({
             edit((l) => {
               resetRoute(l, view)
               if (!logical) {
-                l.via = l.via.filter((k) => !s.devices.some((d) => d.id === k && d.rack === r.id))
+                l.via = l.via.filter((k) => !s.devices.some((d) => d.id === k && d.rack === anchor.id))
                 l.group = ''
               }
             })
