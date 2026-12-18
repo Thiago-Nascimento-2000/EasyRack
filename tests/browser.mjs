@@ -59,8 +59,15 @@ try {
   const modemBody = page.locator('#diagram .hardware').filter({ hasText: 'Modem Claro' }).locator('.outline')
   assert.equal(await modemBody.getAttribute('height'), '150')
   assert.equal(await modemBody.getAttribute('width'), '46')
+  const ap = page.locator('#diagram .hardware').filter({ hasText: 'AP UniFi' }).first()
+  const apShape = () =>
+    ap.locator('circle[fill="url(#bowl)"], circle.outline').evaluateAll((circles) =>
+      circles.map((circle) => ['cx', 'cy', 'r'].map((attr) => Number(circle.getAttribute(attr)))),
+    )
+  const frontShape = await apShape()
+  assert.equal(frontShape.length, 2)
+  assert.equal(await ap.locator('.jack').count(), 0)
   if (process.env.SCREEN) {
-    const ap = page.locator('.hardware').filter({ hasText: 'AP UniFi' }).first()
     const gateway = page.locator('.hardware').filter({ hasText: 'UCG Ultra' }).first()
     const a = await ap.boundingBox(),
       g = await gateway.boundingBox()
@@ -87,6 +94,8 @@ try {
   await screen('logic')
   await click('Visão física')
   await click('Traseira')
+  assert.deepEqual(await apShape(), frontShape)
+  assert.equal(await ap.locator('.jack[data-port]').count(), 1)
   await screen('back')
   // A guia é uma passagem e não uma terceira ponta da conexão.
   const guide = page.locator('[data-guide]')

@@ -440,6 +440,70 @@ function BackupBody({ t, rear }: { t: Template; rear: boolean }) {
     </g>
   )
 }
+export function apCircle(t: Template) {
+  const height = t.h * U
+  const r = Math.min(t.w, height) / 2 - 2
+  return { cx: t.w / 2, cy: height - r - 2, r }
+}
+
+function AccessPoint({ t, rear }: { t: Template; rear: boolean }) {
+  const { cx, cy, r } = apCircle(t)
+  const port = t.ports.find((p) => p.rear && p.kind === 'RJ45')
+  return (
+    <g>
+      <circle cx={cx} cy={cy + 1} r={r} fill="#070a12" />
+      <circle cx={cx} cy={cy} r={r - 1} fill="url(#bowl)" stroke="#c3cbd4" />
+      <g transform={`translate(${cx} ${cy}) scale(${r / 88})`}>
+        {rear ? (
+          <>
+            <circle r="79" fill="url(#gatewayFace)" stroke="#aeb8c6" />
+            <circle r="70" fill="none" stroke="#8996a7" strokeWidth="7" strokeDasharray="2 4" />
+            <circle r="60" fill="#cbd2dc" stroke="#a3adbc" />
+            <circle r="56" fill="url(#gatewayFace)" stroke="#fff" strokeWidth="2" />
+            {[0, 120, 240].map((angle) => (
+              <g key={angle} transform={`rotate(${angle})`}>
+                <path
+                  d="M-12 -49Q0 -52 12 -49"
+                  fill="none"
+                  stroke="#778393"
+                  strokeWidth="5"
+                  strokeLinecap="round"
+                />
+                <Screw x={0} y={-39} r={3} />
+              </g>
+            ))}
+          </>
+        ) : (
+          <>
+            <circle r="80" fill="#fff" opacity=".18" />
+            <circle r="36" stroke="#bdc9dc" strokeWidth="2" fill="#e5e9ee" />
+            <circle r="32.5" stroke="#41a5ff" strokeOpacity=".22" strokeWidth="10" fill="none" />
+            <circle r="32.5" stroke="#1475fa" strokeWidth="4" fill="#f7f9fc" />
+            <circle r="32.5" stroke="#72cbff" strokeWidth="1.5" fill="none" />
+            <path d="M-9 -12v15a9 9 0 0 0 18 0v-15" stroke="#b8c3ce" strokeWidth="5" fill="none" />
+            <path d="M-12 -12v6" stroke="#eef2f6" strokeWidth="8" />
+          </>
+        )}
+      </g>
+      {rear && port && (
+        <g transform={`translate(${t.w - port.x} ${port.y})`}>
+          <path d={`M-8 10V${cy + r - port.y - 3}h16V10`} fill="#c1cbd7" stroke="#9caaba" />
+          <rect
+            x="-16"
+            y="-14"
+            width="32"
+            height="28"
+            rx="5"
+            fill="#798697"
+            stroke="#f8fafc"
+            strokeWidth="2"
+          />
+        </g>
+      )}
+    </g>
+  )
+}
+
 export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
   const { w, kind: k, brand, model, name, color } = t,
     h = t.h * U,
@@ -508,23 +572,8 @@ export function Body({ t, rear = false }: { t: Template; rear?: boolean }) {
         ))}
       </g>
     )
+  if (k === 'ap') return <AccessPoint t={t} rear={rear} />
   // Projeção ortogonal. O visor do gateway fica no chassi e as tomadas ficam atrás.
-  if (k === 'ap' && !rear) {
-    const radius = Math.min(w, h) / 2 - 2
-    return (
-      <g transform={'translate(' + w / 2 + ' ' + (h - radius - 2) + ') scale(' + radius / 88 + ')'}>
-        <circle cy="1" r="88" fill="#070a12" />
-        <circle r="87" fill="url(#bowl)" stroke="#c3cbd4" strokeWidth="1" />
-        <circle r="80" fill="#fff" opacity=".18" />
-        <circle r="36" stroke="#bdc9dc" strokeWidth="2" fill="#e5e9ee" />
-        <circle r="32.5" stroke="#41a5ff" strokeOpacity=".22" strokeWidth="10" fill="none" />
-        <circle r="32.5" stroke="#1475fa" strokeWidth="4" fill="#f7f9fc" />
-        <circle r="32.5" stroke="#72cbff" strokeWidth="1.5" fill="none" />
-        <path d="M-9 -12v15a9 9 0 0 0 18 0v-15" stroke="#b8c3ce" strokeWidth="5" fill="none" />
-        <path d="M-12 -12v6" stroke="#eef2f6" strokeWidth="8" />
-      </g>
-    )
-  }
   if (k === 'gateway' && !rear) {
     const fh = Math.min(h - 2, w * 0.23)
     return (

@@ -27,7 +27,7 @@ import {
 } from './model.ts'
 import { logoFor } from './logos'
 import { Icon } from './ui'
-import { Definitions, Face, Body, Jack, Screw } from './hardware'
+import { Definitions, Face, Body, Jack, Screw, apCircle } from './hardware'
 export type Selection = { kind: 'device' | 'port' | 'link' | 'rack'; id: string }
 export const top = (r: Rack, d: Device) => d.outside?.y ?? 28 + (r.units - d.u - d.h + 1) * U
 export const left = (d: Device, back: boolean) => d.outside?.x ?? 55 + (back ? W - d.x - d.w : d.x)
@@ -36,6 +36,19 @@ function deskPort(d: Device, index: number) {
   const { w, h } = footprint(d)
   return { x: w / 2 + (index - (d.ports.length - 1) / 2) * 48, y: h - 15 }
 }
+function DeviceOutline({ d, selected }: { d: Device; selected: boolean }) {
+  const style = {
+    className: 'outline',
+    stroke: selected ? '#4696ff' : 'transparent',
+    strokeWidth: 3,
+    pointerEvents: 'none',
+    fill: 'none',
+  } as const
+  if (d.kind === 'ap' && !d.panel && !d.outside) return <circle {...apCircle(d)} {...style} />
+  const { w, h } = d.outside ? footprint(d) : { w: d.w, h: d.h * U }
+  return <rect width={w} height={h} rx="2" {...style} />
+}
+
 function Desk({
   d,
   lit,
@@ -779,16 +792,7 @@ export function Drawing({
                       />
                     </g>
                   )}
-                  <rect
-                    className="outline"
-                    width={d.outside ? footprint(d).w : d.w}
-                    height={d.outside ? footprint(d).h : d.h * 50}
-                    rx="2"
-                    stroke={sel.id === d.id ? '#4696ff' : 'transparent'}
-                    strokeWidth="3"
-                    pointerEvents="none"
-                    fill="none"
-                  />
+                  <DeviceOutline d={d} selected={sel.id === d.id} />
                 </g>
               ))}
             </g>
