@@ -396,7 +396,10 @@ export function Dialogs(pr: Props) {
                 if (
                   change((mode === 'new' ? 'Criar ' : 'Atualizar ') + rackTitle(rack), (x) => {
                     const saved = { ...rack, name: rack.name.trim(), label: rack.label?.trim() }
-                    if (saved.place !== r.place) delete saved.topology
+                    if (saved.place !== r.place) {
+                      saved.topology = undefined
+                      saved.physical = undefined
+                    }
                     if (mode === 'new') x.racks.push(saved)
                     else
                       Object.assign(
@@ -777,6 +780,8 @@ export function Dialogs(pr: Props) {
             ['Sair da seleção', 'Esc'],
             ['Apagar seleção', 'Delete'],
             ['Zoom', 'Roda do mouse'],
+            ['Mover rack', 'Arraste o título do rack com a ferramenta Selecionar'],
+            ['Mover rack sobre uma peça', 'Alt / ⌥ + arrastar a peça'],
             ['Encaixar equipamento', 'Arraste da biblioteca'],
             ['Remover equipamento', 'Arraste para fora do rack'],
             ['Mover curvas juntas', 'Shift + arrastar o cabo'],

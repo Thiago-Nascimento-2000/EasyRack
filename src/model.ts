@@ -54,13 +54,15 @@ const device = template.extend({
   meta: props,
 })
 const rackCoord = z.int().min(-1000000).max(1000000)
+const rackPosition = z.object({ x: rackCoord, y: rackCoord }).optional()
 const rack = z.object({
   id: key,
   name: str.min(1),
   label: z.string().trim().max(60).optional(),
   units: z.int().min(1).max(100),
   place: key,
-  topology: z.object({ x: rackCoord, y: rackCoord }).optional(),
+  topology: rackPosition,
+  physical: rackPosition,
 })
 const place = z.object({ id: key, company: str, unit: str, sector: str, room: str })
 // Cada ponta de uma ligação entre racks tem seu próprio desenho, inclusive na topologia.

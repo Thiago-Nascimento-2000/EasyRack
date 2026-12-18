@@ -325,7 +325,12 @@ export async function diagram(el: SVGSVGElement, name: string, format: string, d
   const svg = el.cloneNode(true) as SVGSVGElement
   svg.removeAttribute('style')
   svg.querySelectorAll('[data-bend],.hit').forEach((el) => el.remove())
-  let { x, y, width, height } = el.viewBox.baseVal
+  // A câmera pode estar fixa após um arraste. Exporte o ambiente completo.
+  if (svg.dataset.bounds) {
+    svg.setAttribute('viewBox', svg.dataset.bounds)
+    delete svg.dataset.bounds
+  }
+  let { x, y, width, height } = svg.viewBox.baseVal
   const footer = document.createElementNS('http://www.w3.org/2000/svg', 'text')
   footer.setAttribute('y', String(y + height + 20))
   footer.setAttribute('x', String(x + 20))

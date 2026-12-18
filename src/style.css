@@ -1482,13 +1482,15 @@ button.destructive.primary {
     padding-inline: 4px;
   }
 }
-.board.select .topologyHeading[data-movable] {
+.board.select [data-movable],
+.board.select [data-movable] .rackHeading {
   cursor: grab;
 }
 .board.select .topologyHeading[data-movable]:hover > rect {
   fill: #235fb4;
 }
-.board.select .topologyHeading[data-movable]:active {
+.board.select [data-movable]:active,
+.board.select [data-movable] .rackHeading:active {
   cursor: grabbing;
 }
 

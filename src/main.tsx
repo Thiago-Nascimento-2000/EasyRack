@@ -214,6 +214,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     [labels, tags] = useState(false)
   const [zoom, scale] = useState(1),
     [pan, move] = useState(zero),
+    [physicalView, setPhysicalView] = useState<string>(),
     [mobile, panel] = useState('')
   const [left, toggleLeft] = useState(true),
     [right, toggleRight] = useState(true),
@@ -249,6 +250,7 @@ function Editor({ initial }: { initial: ProjectData }) {
   const together = geo.frames.length > 1
   const demo = s.links.some((l) => l.demo && [l.a, l.b].some((k) => geo.frameOf(k)))
   const reset = () => {
+    setPhysicalView(undefined)
     scale(1)
     move(zero)
   }
@@ -340,7 +342,7 @@ function Editor({ initial }: { initial: ProjectData }) {
     const target = geo.at(point)
     const frame = target || geo.byId.get(t.rack)!
     const r = frame.rack
-    const pt = { x: point.x - frame.x, y: point.y }
+    const pt = { x: point.x - frame.x, y: point.y - frame.y }
     if (portable(t) && !target) {
       const { w, h } = footprint(t)
       let x = Math.round(pt.x - offset.x),
@@ -400,8 +402,8 @@ function Editor({ initial }: { initial: ProjectData }) {
       (d) =>
         d.kind === 'vertical' &&
         Math.abs(pt.x - frame.x - deviceLeft(d, back) - d.w / 2) <= d.w / 2 + 4 &&
-        pt.y >= top(frame.rack, d) &&
-        pt.y <= top(frame.rack, d) + d.h * U,
+        pt.y >= frame.y + top(frame.rack, d) &&
+        pt.y <= frame.y + top(frame.rack, d) + d.h * U,
     )
   }
   function through(key: string, guide: Device, cable?: Link) {
@@ -474,7 +476,18 @@ function Editor({ initial }: { initial: ProjectData }) {
     }
     if (tool !== 'pan' && e.button === 0) {
       const guide = guideAt(pt)
-      if (pass && (key || guide?.id === pass.guide)) {
+      // Alt prioriza o gabinete mesmo quando há portas e cabos sobre o chassi.
+      const cabinet = e.altKey && !logical && together ? geo.at(pt)?.rack.id : undefined
+      const rack = cabinet || data(el, 'rack')
+      const handle = !device && el.closest('[data-movable]')
+      if (write && tool === 'select' && rack && (cabinet || handle)) {
+        activate(rack)
+        g.mode = 'rack'
+        g.key = rack
+        g.origins = new Map(geo.frames.map(({ rack, x, y }) => [rack.id, { x, y }]))
+        choose(rackSel)
+        pending('')
+      } else if (pass && (key || guide?.id === pass.guide)) {
         g.mode = 'finishPass'
         g.key = key
       } else if (source && guide) {
@@ -532,19 +545,13 @@ function Editor({ initial }: { initial: ProjectData }) {
         g.offset = { x: pt.x - frame.x - pos.x, y: pt.y - frame.y - pos.y }
         choose({ kind: 'device', id: device.id })
       } else {
-        const rack = data(el, 'rack')
         if (rack) activate(rack)
-        if (write && tool === 'select' && logical && rack && el.closest('.topologyHeading')) {
-          g.mode = 'rack'
-          g.key = rack
-          g.origins = new Map(geo.frames.map(({ rack, x, y }) => [rack.id, { x, y }]))
-        }
         choose(rackSel)
         pending('')
       }
     }
     // Mantenha a escala durante o gesto, mesmo ao ultrapassar os limites do desenho.
-    if (logical && (g.mode === 'rack' || g.mode === 'note' || g.device))
+    if (g.mode === 'rack' || (logical && (g.mode === 'note' || g.device)))
       g.fixedView = svg.current!.getAttribute('viewBox')!
     dragging.current = g
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -558,7 +565,7 @@ function Editor({ initial }: { initial: ProjectData }) {
       for (const rack of x.racks) {
         const origin = g.origins!.get(rack.id)
         if (!origin) continue
-        rack.topology =
+        rack[geo.position] =
           rack.id === g.key
             ? {
                 x: Math.round(origin.x + pt.x - g.pt.x),
@@ -694,7 +701,7 @@ function Editor({ initial }: { initial: ProjectData }) {
           e,
           {
             x: frame.x + deviceLeft(guide, back) + guide.w / 2,
-            y: top(frame.rack, guide) + (guide.h * U) / 2,
+            y: frame.y + top(frame.rack, guide) + (guide.h * U) / 2,
           },
           source,
           pass?.cable,
@@ -754,7 +761,11 @@ function Editor({ initial }: { initial: ProjectData }) {
       return
     }
     if (g.mode === 'rack') {
-      if (g.moved) change('Mover ' + r.name + ' na topologia', (x) => reshape(x, g, pt))
+      if (g.moved) {
+        const action = 'Mover ' + r.name + (logical ? ' na topologia' : ' na vista física')
+        // Mantenha o enquadramento ao soltar, mesmo quando os limites do ambiente mudarem.
+        if (change(action, (x) => reshape(x, g, pt)) && !logical) setPhysicalView(g.fixedView)
+      }
       return
     }
     if (g.mode === 'through') {
@@ -1062,15 +1073,15 @@ function Editor({ initial }: { initial: ProjectData }) {
                 <span>{solo ? 'Ver ambiente (' + geo.room.length + ')' : 'Isolar rack'}</span>
               </B>
             )}
-            {logical && together && write && (
+            {together && write && (
               <B
                 className="arrangeRacks"
                 icon="LayoutGrid"
                 label="Organizar racks automaticamente"
-                disabled={!geo.room.some((a) => a.topology)}
+                disabled={!geo.room.some((a) => a[geo.position])}
                 onClick={() => {
                   change('Organizar racks de ' + place.room, (x) => {
-                    for (const rack of x.racks) if (rack.place === place.id) delete rack.topology
+                    for (const rack of x.racks) if (rack.place === place.id) delete rack[geo.position]
                   })
                   reset()
                 }}
@@ -1153,7 +1164,9 @@ function Editor({ initial }: { initial: ProjectData }) {
             <Drawing
               {...{
                 s: transient || s,
-                fixedView: transient ? dragging.current?.fixedView : undefined,
+                fixedView:
+                  (transient && dragging.current?.fixedView) ??
+                  (!logical && together ? physicalView : undefined),
                 geo,
                 r,
                 logical,

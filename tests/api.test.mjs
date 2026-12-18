@@ -62,6 +62,7 @@ test('Sessão, perfis, revisão concorrente, validação e persistência', async
     place: 'sede',
     units: 24,
     topology: { x: -290, y: 655 },
+    physical: { x: 485, y: -195 },
   })
   for (const role of ['leitor', 'editor'])
     assert.equal((await send('users', 'POST', { name: role, role, password }, admin)).status, 200)
@@ -95,6 +96,7 @@ test('Sessão, perfis, revisão concorrente, validação e persistência', async
   const current = await read(viewer)
   assert.equal(current.state.places[0].room, 'CPD 2')
   assert.deepEqual(current.state.racks[1].topology, { x: -290, y: 655 })
+  assert.deepEqual(current.state.racks[1].physical, { x: 485, y: -195 })
   assert.equal(current.history.length, 1)
   const users = await (await send('users', 'GET', undefined, admin)).json()
   const ids = Object.fromEntries(users.map((u) => [u.name, u.id]))

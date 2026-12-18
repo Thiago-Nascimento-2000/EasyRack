@@ -219,34 +219,38 @@ function rackLayout(s: State, r: Rack, logical: boolean, back: boolean) {
 export function layout(s: State, active: Rack, logical: boolean, back: boolean, solo: boolean) {
   const room = s.racks.filter((r) => r.place === active.place)
   const racks = solo ? [active] : room
-  const grouped = logical && racks.length > 1
+  const grouped = racks.length > 1
+  const position = logical ? 'topology' : 'physical'
   const frames = racks.map((rack) => {
-    const saved = grouped ? rack.topology : undefined
+    const saved = grouped ? rack[position] : undefined
     return { ...rackLayout(s, rack, logical, back), rack, x: saved?.x ?? 0, y: saved?.y ?? 0 }
   })
-  // Na topologia, distribua os grupos sem posição em linhas. Um rack novo
-  // entra abaixo dos já organizados, sem deslocá-los ou cobrir seus títulos.
-  const fixed = grouped ? frames.filter((f) => f.rack.topology) : []
-  const columns = grouped ? Math.ceil(Math.sqrt(frames.length)) : frames.length
-  let column = 0,
-    nextX = 0
-  let rowY = fixed.length ? Math.ceil(Math.max(...fixed.map((f) => f.y + f.height))) + 158 : 0
+  // Novos racks entram à direita na vista física e abaixo na topologia.
+  const fixed = grouped ? frames.filter((f) => f.rack[position]) : []
+  const columns = logical ? Math.ceil(Math.sqrt(frames.length)) : frames.length
+  let column = 0
+  let nextX =
+    fixed.length && !logical
+      ? Math.ceil(Math.max(...fixed.map((f) => f.x + f.minX + f.width))) + 90
+      : undefined
+  let rowY = fixed.length && logical ? Math.ceil(Math.max(...fixed.map((f) => f.y + f.height))) + 158 : 0
   let nextY = rowY
   for (const f of frames) {
-    if (grouped && f.rack.topology) continue
-    f.x = column ? nextX - f.minX : 0
+    if (grouped && f.rack[position]) continue
+    f.x = nextX === undefined ? 0 : nextX - f.minX
     f.y = rowY
     nextX = Math.ceil(f.x + f.minX + f.width) + 90
     nextY = Math.max(nextY, rowY + Math.ceil(f.height) + 158)
     if (++column === columns) {
       column = 0
+      nextX = undefined
       rowY = nextY
     }
   }
   const edge = Math.max(...frames.map((f) => f.x + f.minX + f.width))
   const byId = new Map(frames.map((frame) => [frame.rack.id, frame]))
   const minX = Math.min(...frames.map((f) => f.x + f.minX))
-  const header = grouped ? 78 : racks.length > 1 ? 58 : 0
+  const header = grouped ? (logical ? 78 : 58) : 0
   const minY = Math.min(...frames.map((f) => f.y + Math.min(-header, f.minY)))
   const bottom = Math.max(...frames.map((f) => f.y + f.minY + f.height))
   const frameOf = (k: string) => byId.get(resolve(s, k).d.rack)
@@ -283,12 +287,13 @@ export function layout(s: State, active: Rack, logical: boolean, back: boolean, 
       return frames.findLast(
         (f) => pt.x >= f.x && pt.x <= f.x + f.width && pt.y >= f.y - header && pt.y <= f.y + f.height,
       )
-    return frames.find(
-      (f) => pt.x >= f.x + 24 && pt.x <= f.x + 626 && pt.y >= 4 && pt.y <= rackHeight(f.rack) - 4,
+    return frames.findLast(
+      (f) => pt.x >= f.x + 24 && pt.x <= f.x + 626 && pt.y >= f.y + 4 && pt.y <= f.y + rackHeight(f.rack) - 4,
     )
   }
   return {
     room,
+    position,
     frames,
     byId,
     frameOf,
@@ -300,7 +305,7 @@ export function layout(s: State, active: Rack, logical: boolean, back: boolean, 
     minY,
     width: edge - minX,
     height: bottom - minY,
-  }
+  } as const
 }
 // A área de interação usa exatamente os mesmos segmentos de Bézier do desenho.
 // Assim curvas dobradas e cruzamentos mantêm a ordem dos pontos ao puxar um trecho.
@@ -562,6 +567,7 @@ export function Drawing({
   pan,
 }: CanvasProps) {
   const { devices, frames, pos } = geo
+  const bounds = [geo.minX, geo.minY, geo.width, geo.height].join(' ')
   const activePower = connecting && powerKind(resolve(s, connecting).p)
   const room = s.places.find((p) => p.id === r.place)!
   const cables = s.links.filter(
@@ -585,19 +591,25 @@ export function Drawing({
     <svg
       id="diagram"
       ref={svgRef}
-      viewBox={fixedView || [geo.minX, geo.minY, geo.width, geo.height].join(' ')}
+      viewBox={fixedView || bounds}
+      data-bounds={fixedView ? bounds : undefined}
       xmlns="http://www.w3.org/2000/svg"
       style={{ transform: 'translate(' + pan.x + 'px,' + pan.y + 'px) scale(' + zoom + ')' }}
       fontFamily="Arial, sans-serif"
     >
       <Definitions />
       {!logical &&
-        frames.map(({ rack: cabinet, x, devices }) => {
+        frames.map(({ rack: cabinet, x, y, devices }) => {
           const active = cabinet.id === r.id
           const height = rackHeight(cabinet)
           const caption = cabinet.name + ' · ' + room.room
           return (
-            <g key={cabinet.id} data-rack={cabinet.id} transform={'translate(' + x + ' 0)'}>
+            <g
+              key={cabinet.id}
+              data-rack={cabinet.id}
+              data-movable={(editable && frames.length > 1) || undefined}
+              transform={'translate(' + x + ' ' + y + ')'}
+            >
               {frames.length > 1 && (
                 <>
                   <rect
@@ -611,15 +623,27 @@ export function Drawing({
                     strokeWidth={active ? 5 : 2}
                   />
                   <g className="rackHeading">
-                    <title>{caption + ' · ' + cabinet.units + 'U'}</title>
+                    <title>
+                      {caption +
+                        ' · ' +
+                        cabinet.units +
+                        'U' +
+                        (editable ? ' · Arraste para mover o rack' : '')}
+                    </title>
                     <rect x="24" y="-48" width="602" height="51" rx="8" fill="transparent" />
+                    {editable &&
+                      [43, 53].flatMap((cx) =>
+                        [-34, -24, -14].map((cy) => (
+                          <circle key={cx + '-' + cy} cx={cx} cy={cy} r="2.8" fill="#b7d8ff" />
+                        )),
+                      )}
                     <text
-                      x="41"
+                      x={editable ? 70 : 41}
                       y="-15"
                       fontSize="26"
                       fontWeight="bold"
                       fill="#f3f6fa"
-                      textLength={caption.length > 33 ? 465 : undefined}
+                      textLength={caption.length > 30 ? 450 : undefined}
                       lengthAdjust="spacingAndGlyphs"
                     >
                       {cabinet.name}
@@ -1239,7 +1263,7 @@ export function Drawing({
       {ghost && (
         <rect
           x={geo.byId.get(ghost.rack)!.x + left(ghost, back)}
-          y={top(geo.byId.get(ghost.rack)!.rack, ghost)}
+          y={geo.byId.get(ghost.rack)!.y + top(geo.byId.get(ghost.rack)!.rack, ghost)}
           width={ghost.outside ? footprint(ghost).w : ghost.w}
           height={ghost.outside ? footprint(ghost).h : ghost.h * U}
           fill={valid ? '#168aff55' : '#ff282866'}

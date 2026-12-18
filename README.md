@@ -68,7 +68,7 @@ Evite `down -v` se precisar preservar o banco. Alterar as senhas no arquivo apó
 
 | Área | O que você pode fazer |
 | --- | --- |
-| Racks | Montar racks de 1 a 100U lado a lado no mesmo ambiente, alternar frente e traseira e mover equipamentos entre racks. |
+| Racks | Posicionar livremente racks de 1 a 100U no mesmo ambiente, alternar frente e traseira e mover equipamentos entre racks. |
 | Equipamentos | Usar switches, patch panels, UniFi, modems, DVRs, servidores e nobreaks ou desenhar painéis com marca, LEDs, conectores e antenas. |
 | Cabeamento | Arrastar entre portas compatíveis, trocar de face pela guia lateral, ajustar curvas, agrupar cabos e definir cor, espessura e metragem. |
 | Portas RJ45 | Registrar etiqueta, IP, MAC, VLAN, velocidade, PoE, localização e estado. Imprimir QR Codes e rastrear o caminho pelo patch panel. |
@@ -82,6 +82,7 @@ A demonstração inclui 14 equipamentos e 25 conexões **ilustrativas**. Confira
 ### Como organizar os racks e os cabos
 
 - Clique em **Novo rack**, mantenha o **Ambiente** selecionado e clique em **Criar rack**. A visão física mostra os racks da sala lado a lado. Clique no título de um rack para selecioná-lo. O contorno azul indica onde os cliques na biblioteca vão instalar os equipamentos.
+- Em **Físico**, com dois ou mais racks visíveis, use **Selecionar (V)** e arraste o título, a lateral ou um espaço livre do rack. Sobre uma peça, segure **Alt** ou **Option (⌥)** ao arrastar para mover o rack inteiro. Frente e traseira compartilham a mesma posição. **Organizar** volta a distribuir os racks lado a lado e **0** ajusta a tela sem mover os racks.
 - Arraste uma peça de um rack para outro ou ligue duas portas compatíveis diretamente no desenho. Use **Isolar rack** para trabalhar em um só gabinete e **Ver ambiente** para voltar.
 - Em **Topologia**, arraste o título de um rack para mover o grupo inteiro. Os cabos acompanham as portas e a posição fica salva no projeto. **Organizar** distribui os racks da sala em uma grade.
 - Clique no nome do rack no topo para pesquisar, editar a identificação ou trocar de ambiente. A etiqueta pode indicar o setor ou o local, como *Financeiro · 2º andar*.
